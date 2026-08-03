@@ -1,0 +1,171 @@
+"use client";
+
+import { useState, useEffect } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { TopBar, Card, Input, Button } from "@/components/ui";
+import { useToast } from "@/components/ui";
+import { createBooking, computeBookingTotal } from "@/lib/data/bookings";
+import { getVehicle } from "@/lib/data/vehicles";
+
+export default function NewBookingPage() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const { toast } = useToast();
+
+  const vehicleId = searchParams.get("vehicle_id") ?? "";
+  const initialPickup = searchParams.get("pickup") ?? "";
+  const initialReturn = searchParams.get("return") ?? "";
+
+  const [vehicle, setVehicle] = useState<any>(null);
+  const [pickupDate, setPickupDate] = useState(initialPickup);
+  const [returnDate, setReturnDate] = useState(initialReturn);
+  const [pickupLocation, setPickupLocation] = useState("");
+  const [summary, setSummary] = useState<{
+    dailyRate: number;
+    durationDays: number;
+    totalAmount: number;
+  } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (vehicleId) {
+      getVehicle(vehicleId).then(setVehicle);
+    }
+  }, [vehicleId]);
+
+  useEffect(() => {
+    if (vehicleId && pickupDate && returnDate) {
+      computeBookingTotal(vehicleId, pickupDate, returnDate).then(setSummary);
+    } else {
+      setSummary(null);
+    }
+  }, [vehicleId, pickupDate, returnDate]);
+
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setLoading(true);
+    setError("");
+
+    const formData = new FormData();
+    formData.set("vehicle_id", vehicleId);
+    formData.set("pickup_date", pickupDate);
+    formData.set("return_date", returnDate);
+    formData.set("pickup_location", pickupLocation);
+
+    const result = await createBooking(formData);
+
+    if (result.error === "UNVERIFIED") {
+      setError("You need to verify your identity before booking.");
+      setLoading(false);
+      return;
+    }
+
+    if (result.error) {
+      setError(result.error);
+      setLoading(false);
+      return;
+    }
+
+    toast("Booking request submitted!", "success");
+    router.push(`/renter/bookings/${result.bookingId}`);
+  }
+
+  return (
+    <div className="max-w-[430px] mx-auto pb-24">
+      <TopBar title="Request Booking" back />
+      <div className="px-4 py-6 space-y-4">
+        {vehicle && (
+          <Card>
+            <div className="flex gap-3 items-center">
+              <div className="w-16 h-16 bg-teal/10 rounded-xl overflow-hidden shrink-0">
+                <div className="w-full h-full bg-gradient-to-br from-teal to-teal-dark" />
+              </div>
+              <div>
+                <h3 className="font-semibold text-ink">
+                  {vehicle.make} {vehicle.model}
+                </h3>
+                <p className="text-xs text-muted">{vehicle.location}</p>
+                <p className="text-sm font-bold text-teal mt-0.5">
+                  ₱{vehicle.daily_rate.toLocaleString()}/day
+                </p>
+              </div>
+            </div>
+          </Card>
+        )}
+
+        <form className="space-y-4" onSubmit={handleSubmit}>
+          <Input
+            label="Pick-up Date"
+            type="date"
+            value={pickupDate}
+            onChange={(e) => setPickupDate(e.target.value)}
+            required
+          />
+          <Input
+            label="Return Date"
+            type="date"
+            value={returnDate}
+            onChange={(e) => setReturnDate(e.target.value)}
+            required
+          />
+          <Input
+            label="Pick-up Location"
+            placeholder="Where should we meet?"
+            value={pickupLocation}
+            onChange={(e) => setPickupLocation(e.target.value)}
+          />
+
+          {summary && (
+            <Card className="bg-sand border-0">
+              <h4 className="text-sm font-semibold text-ink mb-2">
+                Booking Summary
+              </h4>
+              <div className="space-y-1.5 text-sm">
+                <div className="flex justify-between">
+                  <span className="text-muted">Daily rate</span>
+                  <span className="text-ink">
+                    ₱{summary.dailyRate.toLocaleString()}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted">Duration</span>
+                  <span className="text-ink">
+                    {summary.durationDays} day
+                    {summary.durationDays !== 1 ? "s" : ""}
+                  </span>
+                </div>
+                <hr className="border-brown/10" />
+                <div className="flex justify-between font-bold">
+                  <span className="text-ink">Total</span>
+                  <span className="text-teal">
+                    ₱{summary.totalAmount.toLocaleString()}
+                  </span>
+                </div>
+              </div>
+            </Card>
+          )}
+
+          {error && (
+            <div className="bg-red-50 border border-red-200 text-red-600 text-sm rounded-xl px-4 py-3">
+              {error}
+            </div>
+          )}
+
+          <p className="text-xs text-muted text-center">
+            The owner has 1 hour to respond. If no response, the request expires
+            automatically.
+          </p>
+
+          <Button
+            fullWidth
+            type="submit"
+            disabled={loading || !summary}
+          >
+            {loading ? "Submitting..." : "Submit Request"}
+          </Button>
+        </form>
+      </div>
+    </div>
+  );
+}

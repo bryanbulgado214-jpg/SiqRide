@@ -1,0 +1,58 @@
+@import "tailwindcss";
+
+@theme inline {
+  /* Brand colors */
+  --color-brown: #123A37;
+  --color-brown-dark: #0B2926;
+  --color-brown-mid: #2A5C57;
+  --color-brown-soft: #6E8F8A;
+
+  --color-gold: #CBD424;
+  --color-gold-dark: #8F9A10;
+  --color-gold-soft: #E7EE93;
+
+  --color-teal: #0E6E6E;
+  --color-teal-dark: #064E4E;
+  --color-teal-soft: #7FB5B4;
+
+  --color-sand: #F5F8F7;
+  --color-sand-dark: #E7EDEB;
+  --color-sand-deep: #D8E2DF;
+
+  --color-muted: #6A7C7A;
+  --color-ink: #12302C;
+
+  /* Fonts */
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Fraunces", ui-serif, Georgia, serif;
+
+  /* Shadows */
+  --shadow-card: 0 2px 16px rgba(11, 41, 38, 0.08);
+  --shadow-pop: 0 12px 40px rgba(11, 41, 38, 0.18);
+  --shadow-soft: 0 1px 3px rgba(11, 41, 38, 0.06);
+
+  /* Border radius */
+  --radius-card: 1rem;
+  --radius-btn: 0.75rem;
+  --radius-input: 0.75rem;
+  --radius-pill: 9999px;
+}
+
+body {
+  background-color: var(--color-sand);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

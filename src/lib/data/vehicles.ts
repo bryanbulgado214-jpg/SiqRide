@@ -1,0 +1,145 @@
+"use server";
+
+import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
+
+export interface VehicleSearchParams {
+  location?: string;
+  type?: string;
+  pickupDate?: string;
+  returnDate?: string;
+}
+
+export interface VehicleWithOwner {
+  id: string;
+  type: string;
+  make: string;
+  model: string;
+  year: number;
+  plate_number: string;
+  daily_rate: number;
+  location: string;
+  description: string | null;
+  status: string;
+  owner_id: string;
+  created_at: string;
+  owner: { full_name: string; avatar_url: string | null } | null;
+  photos: { photo_url: string; sort_order: number }[];
+  avg_vehicle_rating: number | null;
+  review_count: number;
+}
+
+export async function searchVehicles(
+  params: VehicleSearchParams
+): Promise<VehicleWithOwner[]> {
+  if (!isSupabaseConfigured()) return [];
+  const supabase = await createClient();
+
+  let query = supabase
+    .from("vehicles")
+    .select(
+      `
+      *,
+      owner:profiles!vehicles_owner_id_fkey(full_name, avatar_url),
+      photos:vehicle_photos(photo_url, sort_order)
+    `
+    )
+    .eq("status", "approved")
+    .order("created_at", { ascending: false });
+
+  if (params.location) {
+    query = query.ilike("location", `%${params.location}%`);
+  }
+
+  if (params.type) {
+    query = query.eq("type", params.type);
+  }
+
+  const { data, error } = await query;
+
+  if (error || !data) return [];
+
+  const vehicleIds = data.map((v) => v.id);
+
+  // Fetch aggregate ratings
+  const { data: reviews } = await supabase
+    .from("reviews")
+    .select("vehicle_id, vehicle_rating")
+    .in("vehicle_id", vehicleIds);
+
+  const ratingMap = new Map<string, { sum: number; count: number }>();
+  reviews?.forEach((r) => {
+    const entry = ratingMap.get(r.vehicle_id) ?? { sum: 0, count: 0 };
+    entry.sum += r.vehicle_rating;
+    entry.count += 1;
+    ratingMap.set(r.vehicle_id, entry);
+  });
+
+  return data.map((v) => {
+    const rating = ratingMap.get(v.id);
+    return {
+      ...v,
+      owner: v.owner as VehicleWithOwner["owner"],
+      photos: (v.photos as VehicleWithOwner["photos"]) ?? [],
+      avg_vehicle_rating: rating
+        ? Math.round((rating.sum / rating.count) * 10) / 10
+        : null,
+      review_count: rating?.count ?? 0,
+    };
+  });
+}
+
+export async function getVehicle(
+  id: string
+): Promise<VehicleWithOwner | null> {
+  if (!isSupabaseConfigured()) return null;
+  const supabase = await createClient();
+
+  const { data, error } = await supabase
+    .from("vehicles")
+    .select(
+      `
+      *,
+      owner:profiles!vehicles_owner_id_fkey(full_name, avatar_url),
+      photos:vehicle_photos(photo_url, sort_order)
+    `
+    )
+    .eq("id", id)
+    .single();
+
+  if (error || !data) return null;
+
+  const { data: reviews } = await supabase
+    .from("reviews")
+    .select("vehicle_rating")
+    .eq("vehicle_id", id);
+
+  const count = reviews?.length ?? 0;
+  const sum = reviews?.reduce((a, r) => a + r.vehicle_rating, 0) ?? 0;
+
+  return {
+    ...data,
+    owner: data.owner as VehicleWithOwner["owner"],
+    photos: (data.photos as VehicleWithOwner["photos"]) ?? [],
+    avg_vehicle_rating: count > 0 ? Math.round((sum / count) * 10) / 10 : null,
+    review_count: count,
+  };
+}
+
+export async function getVehicleReviews(vehicleId: string) {
+  if (!isSupabaseConfigured()) return [];
+  const supabase = await createClient();
+
+  const { data } = await supabase
+    .from("reviews")
+    .select(
+      `
+      *,
+      reviewer:profiles!reviews_reviewer_id_fkey(full_name, avatar_url)
+    `
+    )
+    .eq("vehicle_id", vehicleId)
+    .order("created_at", { ascending: false })
+    .limit(10);
+
+  return data ?? [];
+}

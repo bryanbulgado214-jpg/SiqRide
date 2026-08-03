@@ -1,0 +1,61 @@
+"use client";
+
+import { useEffect } from "react";
+import { Button } from "./button";
+
+interface ConfirmSheetProps {
+  open: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+  title: string;
+  description?: string;
+  confirmLabel?: string;
+  confirmVariant?: "primary" | "danger";
+  loading?: boolean;
+}
+
+export function ConfirmSheet({
+  open,
+  onClose,
+  onConfirm,
+  title,
+  description,
+  confirmLabel = "Confirm",
+  confirmVariant = "primary",
+  loading,
+}: ConfirmSheetProps) {
+  useEffect(() => {
+    if (open) document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = "";
+    };
+  }, [open]);
+
+  if (!open) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center">
+      <div className="absolute inset-0 bg-brown/40" onClick={onClose} />
+      <div className="relative w-full max-w-[430px] bg-white rounded-t-3xl p-6 pb-8 animate-[slideUp_0.2s_ease-out]">
+        <div className="w-10 h-1 bg-brown/10 rounded-full mx-auto mb-4" />
+        <h3 className="text-lg font-bold text-ink mb-1">{title}</h3>
+        {description && (
+          <p className="text-sm text-muted mb-6">{description}</p>
+        )}
+        <div className="flex gap-3">
+          <Button variant="outline" fullWidth onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant={confirmVariant === "danger" ? "danger" : "primary"}
+            fullWidth
+            onClick={onConfirm}
+            disabled={loading}
+          >
+            {loading ? "..." : confirmLabel}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

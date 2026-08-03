@@ -1,0 +1,116 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { createServerClient } from "@supabase/ssr";
+
+const PUBLIC_PATHS = ["/", "/login", "/register", "/forgot-password", "/help"];
+const PUBLIC_PREFIXES = ["/register/"];
+
+function isPublic(pathname: string) {
+  if (PUBLIC_PATHS.includes(pathname)) return true;
+  return PUBLIC_PREFIXES.some((p) => pathname.startsWith(p));
+}
+
+export async function proxy(request: NextRequest) {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+  if (!url || url === "your-supabase-url-here" || !key) {
+    return NextResponse.next();
+  }
+
+  let supabaseResponse = NextResponse.next({ request });
+
+  const supabase = createServerClient(url, key, {
+    cookies: {
+      getAll() {
+        return request.cookies.getAll();
+      },
+      setAll(cookiesToSet) {
+        cookiesToSet.forEach(({ name, value }) =>
+          request.cookies.set(name, value)
+        );
+        supabaseResponse = NextResponse.next({ request });
+        cookiesToSet.forEach(({ name, value, options }) =>
+          supabaseResponse.cookies.set(name, value, options)
+        );
+      },
+    },
+  });
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  const { pathname } = request.nextUrl;
+
+  if (isPublic(pathname)) {
+    if (user && (pathname === "/login" || pathname.startsWith("/register"))) {
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("role")
+        .eq("id", user.id)
+        .single();
+
+      const role = profile?.role ?? "renter";
+      const homes: Record<string, string> = {
+        renter: "/renter",
+        owner: "/owner",
+        driver: "/owner",
+        admin: "/admin",
+      };
+      return NextResponse.redirect(
+        new URL(homes[role] || "/renter", request.url)
+      );
+    }
+    return supabaseResponse;
+  }
+
+  if (!user) {
+    const loginUrl = new URL("/login", request.url);
+    loginUrl.searchParams.set("next", pathname);
+    return NextResponse.redirect(loginUrl);
+  }
+
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("role")
+    .eq("id", user.id)
+    .single();
+
+  const role = profile?.role;
+
+  if (pathname.startsWith("/admin") && role !== "admin") {
+    return NextResponse.redirect(new URL("/renter", request.url));
+  }
+
+  if (
+    pathname.startsWith("/owner") &&
+    role !== "owner" &&
+    role !== "driver" &&
+    role !== "admin"
+  ) {
+    return NextResponse.redirect(new URL("/renter", request.url));
+  }
+
+  if (
+    pathname.startsWith("/renter") &&
+    role !== "renter" &&
+    role !== "admin"
+  ) {
+    const homes: Record<string, string> = {
+      owner: "/owner",
+      driver: "/owner",
+      admin: "/admin",
+    };
+    return NextResponse.redirect(
+      new URL(homes[role!] || "/login", request.url)
+    );
+  }
+
+  return supabaseResponse;
+}
+
+export const config = {
+  matcher: [
+    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+  ],
+};
