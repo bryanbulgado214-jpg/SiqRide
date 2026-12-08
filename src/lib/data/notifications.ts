@@ -8,7 +8,7 @@ export interface Notification {
   title: string;
   body: string;
   link: string | null;
-  read_at: string | null;
+  read: boolean;
   created_at: string;
 }
 
@@ -38,6 +38,6 @@ export async function markNotificationRead(notificationId: string) {
 
   await supabase
     .from("notifications")
-    .update({ read_at: new Date().toISOString() })
+    .update({ read: true })
     .eq("id", notificationId);
 }

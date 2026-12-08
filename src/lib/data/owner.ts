@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
+import { notify } from "@/lib/notify";
 
 // ── Dashboard Stats ──────────────────────────────────────────
 
@@ -40,9 +41,9 @@ export async function getOwnerDashboardStats(): Promise<OwnerStats> {
       .eq("status", "paid_confirmed"),
     supabase
       .from("payments")
-      .select("amount")
-      .eq("payee_id", user.id)
-      .eq("status", "completed"),
+      .select("amount, booking:bookings!inner(owner_id)")
+      .eq("booking.owner_id", user.id)
+      .eq("status", "paid"),
   ]);
 
   const totalEarnings =
@@ -404,7 +405,7 @@ export async function acceptBooking(bookingId: string) {
 
   if (error) return { error: error.message };
 
-  await supabase.from("notifications").insert({
+  await notify(supabase, {
     user_id: booking.renter_id,
     title: "Booking accepted!",
     body: "The owner accepted your booking. Please proceed to payment.",
@@ -442,7 +443,7 @@ export async function declineBooking(bookingId: string, reason: string) {
 
   if (error) return { error: error.message };
 
-  await supabase.from("notifications").insert({
+  await notify(supabase, {
     user_id: booking.renter_id,
     title: "Booking declined",
     body: reason
@@ -483,12 +484,12 @@ export async function getOwnerEarnings(): Promise<EarningsData> {
     .select(
       `
       id, amount, created_at,
-      booking:bookings(vehicle:vehicles(make, model)),
+      booking:bookings!inner(owner_id, vehicle:vehicles(make, model)),
       payer:profiles!payments_payer_id_fkey(full_name)
     `
     )
-    .eq("payee_id", user.id)
-    .eq("status", "completed")
+    .eq("booking.owner_id", user.id)
+    .eq("status", "paid")
     .order("created_at", { ascending: false });
 
   if (error || !data) return { thisMonth: 0, total: 0, transactions: [] };
@@ -535,7 +536,7 @@ export async function markBookingCompleted(bookingId: string) {
 
   if (error) return { error: error.message };
 
-  await supabase.from("notifications").insert({
+  await notify(supabase, {
     user_id: booking.renter_id,
     title: "Booking completed",
     body: "Your rental has been marked as completed. Please leave a review!",

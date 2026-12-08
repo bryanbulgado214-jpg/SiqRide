@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
+import { notify } from "@/lib/notify";
 
 export interface TuktukRequest {
   id: string;
@@ -188,7 +189,7 @@ export async function acceptTuktukRequest(requestId: string, fare: number) {
 
   if (error) return { error: error.message };
 
-  await supabase.from("notifications").insert({
+  await notify(supabase, {
     user_id: req.renter_id,
     title: "Tuktuk ride accepted!",
     body: `A driver accepted your ride request. Fare: ₱${fare}. Please proceed to payment.`,
@@ -229,7 +230,7 @@ export async function declineTuktukRequest(requestId: string, reason: string) {
 
   if (error) return { error: error.message };
 
-  await supabase.from("notifications").insert({
+  await notify(supabase, {
     user_id: req.renter_id,
     title: "Tuktuk ride declined",
     body: reason
@@ -269,7 +270,7 @@ export async function completeTuktukRide(requestId: string) {
 
   if (error) return { error: error.message };
 
-  await supabase.from("notifications").insert({
+  await notify(supabase, {
     user_id: req.renter_id,
     title: "Ride completed",
     body: "Your tuktuk ride has been marked as completed.",
