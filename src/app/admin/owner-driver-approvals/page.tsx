@@ -38,7 +38,7 @@ export default async function OwnerDriverApprovalsPage() {
                         {app.applicant?.email}
                       </p>
                       <p className="text-xs text-teal font-medium capitalize">
-                        {app.role_type}
+                        {app.owner_role}
                       </p>
                     </div>
                     <Badge tone="amber">Pending</Badge>

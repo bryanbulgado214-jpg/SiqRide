@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
+import { notify } from "@/lib/notify";
 
 // ── Dashboard Stats ──────────────────────────────────────────
 
@@ -62,7 +63,7 @@ export interface RenterVerification {
   license_url: string | null;
   selfie_url: string | null;
   status: string;
-  admin_note: string | null;
+  admin_notes: string | null;
   created_at: string;
   renter: { full_name: string; email: string; avatar_url: string | null } | null;
 }
@@ -107,7 +108,7 @@ export async function approveRenterVerification(verificationId: string) {
 
   if (error) return { error: error.message };
 
-  await supabase.from("notifications").insert({
+  await notify(supabase, {
     user_id: v.renter_id,
     title: "Verification approved!",
     body: "Your identity has been verified. You can now book vehicles.",
@@ -134,12 +135,12 @@ export async function rejectRenterVerification(
 
   const { error } = await supabase
     .from("renter_verifications")
-    .update({ status: "rejected", admin_note: note || null })
+    .update({ status: "rejected", admin_notes: note || null })
     .eq("id", verificationId);
 
   if (error) return { error: error.message };
 
-  await supabase.from("notifications").insert({
+  await notify(supabase, {
     user_id: v.renter_id,
     title: "Verification rejected",
     body: note
@@ -155,12 +156,12 @@ export async function rejectRenterVerification(
 
 export interface OwnerApplication {
   id: string;
-  user_id: string;
-  role_type: string;
+  applicant_id: string;
+  owner_role: string;
   id_url: string | null;
   selfie_url: string | null;
   status: string;
-  admin_note: string | null;
+  admin_notes: string | null;
   created_at: string;
   applicant: {
     full_name: string;
@@ -180,7 +181,7 @@ export async function getPendingOwnerApplications(): Promise<
     .select(
       `
       *,
-      applicant:profiles!owner_driver_applications_user_id_fkey(full_name, email, avatar_url)
+      applicant:profiles!owner_driver_applications_applicant_id_fkey(full_name, email, avatar_url)
     `
     )
     .eq("status", "pending")
@@ -196,7 +197,7 @@ export async function approveOwnerApplication(applicationId: string) {
 
   const { data: app } = await supabase
     .from("owner_driver_applications")
-    .select("id, user_id, role_type")
+    .select("id, applicant_id")
     .eq("id", applicationId)
     .single();
 
@@ -209,14 +210,11 @@ export async function approveOwnerApplication(applicationId: string) {
 
   if (error) return { error: error.message };
 
-  // Update user role
-  await supabase
-    .from("profiles")
-    .update({ role: app.role_type === "driver" ? "driver" : "owner" })
-    .eq("id", app.user_id);
+  // The database sets the owner/driver role when an application is approved
+  // (guard_owner_applications in 00005_security_hardening.sql).
 
-  await supabase.from("notifications").insert({
-    user_id: app.user_id,
+  await notify(supabase, {
+    user_id: app.applicant_id,
     title: "Application approved!",
     body: "Your owner/driver application has been approved. You can now list vehicles.",
     link: "/owner",
@@ -234,7 +232,7 @@ export async function rejectOwnerApplication(
 
   const { data: app } = await supabase
     .from("owner_driver_applications")
-    .select("id, user_id")
+    .select("id, applicant_id")
     .eq("id", applicationId)
     .single();
 
@@ -242,13 +240,13 @@ export async function rejectOwnerApplication(
 
   const { error } = await supabase
     .from("owner_driver_applications")
-    .update({ status: "rejected", admin_note: note || null })
+    .update({ status: "rejected", admin_notes: note || null })
     .eq("id", applicationId);
 
   if (error) return { error: error.message };
 
-  await supabase.from("notifications").insert({
-    user_id: app.user_id,
+  await notify(supabase, {
+    user_id: app.applicant_id,
     title: "Application rejected",
     body: note
       ? `Your application was rejected: ${note}`
@@ -314,7 +312,7 @@ export async function approveVehicle(vehicleId: string) {
 
   if (error) return { error: error.message };
 
-  await supabase.from("notifications").insert({
+  await notify(supabase, {
     user_id: v.owner_id,
     title: "Vehicle approved!",
     body: `Your ${v.make} ${v.model} has been approved and is now visible to renters.`,
@@ -338,12 +336,12 @@ export async function rejectVehicle(vehicleId: string, note: string) {
 
   const { error } = await supabase
     .from("vehicles")
-    .update({ status: "rejected" })
+    .update({ status: "rejected", admin_notes: note || null })
     .eq("id", vehicleId);
 
   if (error) return { error: error.message };
 
-  await supabase.from("notifications").insert({
+  await notify(supabase, {
     user_id: v.owner_id,
     title: "Vehicle rejected",
     body: note

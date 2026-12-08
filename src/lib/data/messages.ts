@@ -13,6 +13,11 @@ export interface ConversationWithPeer {
   last_message: { body: string; created_at: string } | null;
 }
 
+type ConversationRow = Omit<ConversationWithPeer, "peer" | "last_message"> & {
+  renter: unknown;
+  owner_driver: unknown;
+};
+
 export interface Message {
   id: string;
   conversation_id: string;
@@ -44,9 +49,11 @@ export async function getConversations(): Promise<ConversationWithPeer[]> {
     .order("created_at", { ascending: false });
 
   if (error || !data) return [];
+  // The Supabase client has no generated Database types yet, so rows are untyped.
+  const rows = data as ConversationRow[];
 
   // Fetch last message for each conversation
-  const convIds = data.map((c) => c.id);
+  const convIds = rows.map((c) => c.id);
   const { data: messages } = await supabase
     .from("messages")
     .select("conversation_id, body, created_at")
@@ -54,7 +61,7 @@ export async function getConversations(): Promise<ConversationWithPeer[]> {
     .order("created_at", { ascending: false });
 
   const lastMessageMap = new Map<string, { body: string; created_at: string }>();
-  messages?.forEach((m) => {
+  (messages as Pick<Message, "conversation_id" | "body" | "created_at">[] | null)?.forEach((m) => {
     if (!lastMessageMap.has(m.conversation_id)) {
       lastMessageMap.set(m.conversation_id, {
         body: m.body,
@@ -63,7 +70,7 @@ export async function getConversations(): Promise<ConversationWithPeer[]> {
     }
   });
 
-  return data.map((c) => {
+  return rows.map((c) => {
     const isRenter = c.renter_id === user.id;
     const peer = isRenter
       ? (c.owner_driver as ConversationWithPeer["peer"])
