@@ -47,7 +47,10 @@ export async function getOwnerDashboardStats(): Promise<OwnerStats> {
   ]);
 
   const totalEarnings =
-    earnings.data?.reduce((sum, p) => sum + Number(p.amount), 0) ?? 0;
+    (earnings.data as { amount: number | string }[] | null)?.reduce(
+      (sum, p) => sum + Number(p.amount),
+      0
+    ) ?? 0;
 
   return {
     activeVehicles: vehicles.count ?? 0,

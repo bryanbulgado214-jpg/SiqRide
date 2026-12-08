@@ -180,7 +180,7 @@ export const AdminAuditLogSchema = z.object({
   action: AuditActionEnum,
   target_type: z.string(),
   target_id: z.string().uuid(),
-  details: z.record(z.unknown()).nullable(),
+  details: z.record(z.string(), z.unknown()).nullable(),
   created_at: z.string().datetime(),
 });
 
@@ -208,7 +208,7 @@ export const RenterRegistrationSchema = z.object({
   email: z.string().email("Please enter a valid email"),
   phone: z.string().min(10, "Please enter a valid phone number"),
   password: z.string().min(6, "Password must be at least 6 characters"),
-  agreed_to_terms: z.literal(true, { errorMap: () => ({ message: "You must agree to the terms" }) }),
+  agreed_to_terms: z.literal(true, { error: "You must agree to the terms" }),
 });
 
 export const OwnerRegistrationSchema = z.object({
@@ -217,7 +217,7 @@ export const OwnerRegistrationSchema = z.object({
   phone: z.string().min(10, "Please enter a valid phone number"),
   password: z.string().min(6, "Password must be at least 6 characters"),
   owner_role: OwnerRoleTypeEnum,
-  agreed_to_terms: z.literal(true, { errorMap: () => ({ message: "You must agree to the terms" }) }),
+  agreed_to_terms: z.literal(true, { error: "You must agree to the terms" }),
 });
 
 export const VehicleFormSchema = z.object({

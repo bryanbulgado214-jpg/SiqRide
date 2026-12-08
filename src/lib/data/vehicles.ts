@@ -9,6 +9,8 @@ export interface VehicleSearchParams {
   returnDate?: string;
 }
 
+type VehicleRow = Omit<VehicleWithOwner, "avg_vehicle_rating" | "review_count">;
+
 export interface VehicleWithOwner {
   id: string;
   type: string;
@@ -57,8 +59,10 @@ export async function searchVehicles(
   const { data, error } = await query;
 
   if (error || !data) return [];
+  // The Supabase client has no generated Database types yet, so rows are untyped.
+  const rows = data as VehicleRow[];
 
-  const vehicleIds = data.map((v) => v.id);
+  const vehicleIds = rows.map((v) => v.id);
 
   // Fetch aggregate ratings
   const { data: reviews } = await supabase
@@ -67,14 +71,14 @@ export async function searchVehicles(
     .in("vehicle_id", vehicleIds);
 
   const ratingMap = new Map<string, { sum: number; count: number }>();
-  reviews?.forEach((r) => {
+  (reviews as { vehicle_id: string; vehicle_rating: number }[] | null)?.forEach((r) => {
     const entry = ratingMap.get(r.vehicle_id) ?? { sum: 0, count: 0 };
     entry.sum += r.vehicle_rating;
     entry.count += 1;
     ratingMap.set(r.vehicle_id, entry);
   });
 
-  return data.map((v) => {
+  return rows.map((v) => {
     const rating = ratingMap.get(v.id);
     return {
       ...v,
@@ -114,7 +118,8 @@ export async function getVehicle(
     .eq("vehicle_id", id);
 
   const count = reviews?.length ?? 0;
-  const sum = reviews?.reduce((a, r) => a + r.vehicle_rating, 0) ?? 0;
+  const sum =
+    (reviews as { vehicle_rating: number }[] | null)?.reduce((a, r) => a + r.vehicle_rating, 0) ?? 0;
 
   return {
     ...data,

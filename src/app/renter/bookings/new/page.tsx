@@ -1,13 +1,32 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { Suspense, useState, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { TopBar, Card, Input, Button } from "@/components/ui";
+import { TopBar, Card, Input, Button, CardSkeleton } from "@/components/ui";
 import { useToast } from "@/components/ui";
 import { createBooking, computeBookingTotal } from "@/lib/data/bookings";
 import { getVehicle } from "@/lib/data/vehicles";
 
+// useSearchParams() needs a Suspense boundary so the page can be prerendered
+// (see node_modules/next/dist/docs/01-app/03-api-reference/04-functions/use-search-params.md).
 export default function NewBookingPage() {
+  return (
+    <Suspense
+      fallback={
+        <div>
+          <TopBar title="Request Booking" back />
+          <div className="p-4">
+            <CardSkeleton />
+          </div>
+        </div>
+      }
+    >
+      <NewBookingForm />
+    </Suspense>
+  );
+}
+
+function NewBookingForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { toast } = useToast();

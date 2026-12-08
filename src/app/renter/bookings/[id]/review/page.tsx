@@ -63,10 +63,9 @@ export default function ReviewPage() {
         <Button
           fullWidth
           disabled={vehicleRating === 0 || ownerRating === 0 || loading}
-          loading={loading}
           onClick={handleSubmit}
         >
-          Submit Review
+          {loading ? "Submitting..." : "Submit Review"}
         </Button>
       </div>
     </div>
