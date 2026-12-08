@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { TopBar, Card, Button, StarInput, Textarea } from "@/components/ui";
 import { submitReview } from "@/lib/data/reviews";
-import { useToast } from "@/lib/toast/context";
+import { useToast } from "@/components/ui";
 
 export default function ReviewPage() {
   const params = useParams<{ id: string }>();

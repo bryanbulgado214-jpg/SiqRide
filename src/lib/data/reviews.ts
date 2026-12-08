@@ -46,7 +46,7 @@ export async function submitReview(formData: FormData) {
     booking_id: bookingId,
     vehicle_id: booking.vehicle_id,
     reviewer_id: user.id,
-    owner_driver_id: booking.owner_id,
+    owner_id: booking.owner_id,
     vehicle_rating: vehicleRating,
     owner_rating: ownerRating,
     comment,

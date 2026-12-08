@@ -21,7 +21,7 @@ export default async function OwnerNotificationsPage() {
             const content = (
               <Card
                 key={n.id}
-                className={`mb-2 ${!n.read_at ? "border-l-4 border-l-teal" : ""}`}
+                className={`mb-2 ${!n.read ? "border-l-4 border-l-teal" : ""}`}
               >
                 <h3 className="text-sm font-semibold text-ink">{n.title}</h3>
                 <p className="text-xs text-muted mt-0.5">{n.body}</p>

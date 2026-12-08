@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
+import { notify } from "@/lib/notify";
 
 export interface BookingWithDetails {
   id: string;
@@ -152,7 +153,7 @@ export async function createBooking(formData: FormData) {
   if (bErr) return { error: bErr.message };
 
   // Create notification for owner
-  await supabase.from("notifications").insert({
+  await notify(supabase, {
     user_id: vehicle.owner_id,
     title: "New booking request",
     body: `A renter wants to book your vehicle (${pickupDate} to ${returnDate}). You have 1 hour to respond.`,
@@ -195,7 +196,7 @@ export async function cancelBooking(bookingId: string) {
   if (error) return { error: error.message };
 
   // Notify owner
-  await supabase.from("notifications").insert({
+  await notify(supabase, {
     user_id: booking.owner_id,
     title: "Booking cancelled",
     body: "A renter cancelled their booking request.",

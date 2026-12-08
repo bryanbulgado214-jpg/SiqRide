@@ -42,47 +42,16 @@ export async function createPayment(bookingId: string) {
     return { error: "This booking is not awaiting payment." };
   }
 
-  // Create mock payment
-  const mockRef = `MOCK-${Date.now()}`;
-
-  const { data: payment, error: pErr } = await supabase
-    .from("payments")
-    .insert({
-      booking_id: bookingId,
-      payer_id: user.id,
-      payee_id: booking.owner_id,
-      amount: booking.total_amount,
-      method: "mock",
-      status: "paid",
-      provider_ref: mockRef,
-    })
-    .select("id")
-    .single();
-
-  if (pErr) return { error: pErr.message };
-
-  // Update booking to paid_confirmed
-  await supabase
-    .from("bookings")
-    .update({ status: "paid_confirmed" })
-    .eq("id", bookingId);
-
-  // Create conversation (messaging unlocks after payment)
-  await supabase.from("conversations").insert({
-    booking_id: bookingId,
-    renter_id: user.id,
-    owner_driver_id: booking.owner_id,
+  // TEMPORARY mock payment until the manual GCash/Maya proof flow exists.
+  // The database function records the payment, marks the booking paid, opens
+  // the conversation and notifies the owner in one transaction. It's disabled
+  // unless the database has app.allow_mock_payments = 'on' (see 00005 migration).
+  const { data: paymentId, error } = await supabase.rpc("confirm_mock_payment", {
+    p_booking_id: bookingId,
   });
 
-  // Notify owner
-  await supabase.from("notifications").insert({
-    user_id: booking.owner_id,
-    title: "Payment received!",
-    body: "The renter has completed payment. You can now message each other.",
-    link: `/owner/bookings/${bookingId}`,
-  });
-
-  return { paymentId: payment!.id };
+  if (error) return { error: error.message };
+  return { paymentId: paymentId as string };
 }
 
 export async function getRenterPayments(): Promise<PaymentWithDetails[]> {
