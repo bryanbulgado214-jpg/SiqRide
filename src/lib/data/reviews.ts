@@ -2,6 +2,17 @@
 
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
 
+/** Whether this booking already has its (one) review. */
+export async function hasReview(bookingId: string): Promise<boolean> {
+  if (!isSupabaseConfigured()) return false;
+  const supabase = await createClient();
+  const { count } = await supabase
+    .from("reviews")
+    .select("id", { count: "exact", head: true })
+    .eq("booking_id", bookingId);
+  return (count ?? 0) > 0;
+}
+
 export async function submitReview(formData: FormData) {
   if (!isSupabaseConfigured()) return { error: "Supabase not configured" };
   const supabase = await createClient();

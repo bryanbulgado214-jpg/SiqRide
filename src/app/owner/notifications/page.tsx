@@ -2,6 +2,7 @@ import Link from "next/link";
 import { TopBar, Card, EmptyState } from "@/components/ui";
 import { IconBell } from "@/components/icons";
 import { getUserNotifications } from "@/lib/data/notifications";
+import { MarkNotificationsRead } from "@/components/mark-notifications-read";
 
 export default async function OwnerNotificationsPage() {
   const notifications = await getUserNotifications();
@@ -9,6 +10,7 @@ export default async function OwnerNotificationsPage() {
   return (
     <div className="max-w-[430px] mx-auto pb-24">
       <TopBar title="Notifications" back />
+      <MarkNotificationsRead exceptMessages />
       <div className="px-4 py-4 space-y-2">
         {notifications.length === 0 ? (
           <EmptyState

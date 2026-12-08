@@ -2,9 +2,12 @@
 
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { safeNext } from "@/lib/safe-next";
 
 export type AuthResult = {
   error?: string;
+  /** Sign-up only: false when the user must confirm their email before a session exists. */
+  signedIn?: boolean;
 };
 
 export async function login(formData: FormData): Promise<AuthResult> {
@@ -17,15 +20,18 @@ export async function login(formData: FormData): Promise<AuthResult> {
     return { error: "Email and password are required." };
   }
 
-  const { error } = await supabase.auth.signInWithPassword({ email, password });
+  const { data: authData, error } = await supabase.auth.signInWithPassword({ email, password });
 
   if (error) {
     return { error: error.message };
   }
 
+  // Filter by id: admins (and anyone with a booking) can see other profiles too,
+  // and .single() fails on more than one row, which sent admins to /renter.
   const { data: profile } = await supabase
     .from("profiles")
     .select("role")
+    .eq("id", authData.user.id)
     .single();
 
   const role = profile?.role ?? "renter";
@@ -35,6 +41,10 @@ export async function login(formData: FormData): Promise<AuthResult> {
     driver: "/owner",
     admin: "/admin",
   };
+
+  // A guest who logged in to book goes back to that vehicle.
+  const next = safeNext(formData.get("next"));
+  if (role === "renter" && next?.startsWith("/renter")) redirect(next);
 
   redirect(roleHome[role] || "/renter");
 }
@@ -51,36 +61,25 @@ export async function signupRenter(formData: FormData): Promise<AuthResult> {
     return { error: "All fields are required." };
   }
 
+  // The profile row is created by the on_auth_user_created trigger from this
+  // metadata (00006_profile_on_signup.sql). Inserting it here would fail when
+  // email confirmation is on, because there's no session yet.
   const { data: authData, error: authError } = await supabase.auth.signUp({
     email,
     password,
     options: {
-      data: { full_name: fullName, role: "renter" },
+      data: { full_name: fullName, role: "renter", phone: phone || null },
     },
   });
 
   if (authError) {
     return { error: authError.message };
   }
-
-  const userId = authData.user?.id;
-  if (!userId) {
+  if (!authData.user) {
     return { error: "Signup failed. Please try again." };
   }
 
-  const { error: profileError } = await supabase.from("profiles").insert({
-    id: userId,
-    role: "renter",
-    full_name: fullName,
-    email,
-    phone: phone || null,
-  });
-
-  if (profileError) {
-    return { error: profileError.message };
-  }
-
-  return {};
+  return { signedIn: !!authData.session };
 }
 
 export async function signupOwnerDriver(formData: FormData): Promise<AuthResult> {
@@ -98,33 +97,21 @@ export async function signupOwnerDriver(formData: FormData): Promise<AuthResult>
 
   const role = ownerRole === "driver" ? "driver" : "owner";
 
+  // Profile is created by the on_auth_user_created trigger (see signupRenter).
+  // Owners/drivers still need an approved application before listing or driving.
   const { data: authData, error: authError } = await supabase.auth.signUp({
     email,
     password,
     options: {
-      data: { full_name: fullName, role },
+      data: { full_name: fullName, role, phone: phone || null },
     },
   });
 
   if (authError) {
     return { error: authError.message };
   }
-
-  const userId = authData.user?.id;
-  if (!userId) {
+  if (!authData.user) {
     return { error: "Signup failed. Please try again." };
-  }
-
-  const { error: profileError } = await supabase.from("profiles").insert({
-    id: userId,
-    role,
-    full_name: fullName,
-    email,
-    phone: phone || null,
-  });
-
-  if (profileError) {
-    return { error: profileError.message };
   }
 
   return {};

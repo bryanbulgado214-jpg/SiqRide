@@ -1,16 +1,28 @@
 "use client";
 
-import { useState, useRef } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useState, useRef } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Button, Input, TopBar, UploadTile, TermsCheck } from "@/components/ui";
 import { useToast } from "@/components/ui";
 import { signupRenter, uploadVerificationDocs } from "@/lib/auth/actions";
 import { IconClock, IconX } from "@/components/icons";
 import Link from "next/link";
+import { safeNext } from "@/lib/safe-next";
 
 type Step = "form" | "pending" | "rejected";
 
+// useSearchParams() needs a Suspense boundary so the page can be prerendered.
 export default function RegisterRenterPage() {
+  return (
+    <Suspense>
+      <RegisterRenterForm />
+    </Suspense>
+  );
+}
+
+function RegisterRenterForm() {
+  // Set when a guest tapped "Book": go back to that vehicle after signing up.
+  const next = safeNext(useSearchParams().get("next"));
   const [step, setStep] = useState<Step>("form");
   const [agreed, setAgreed] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -33,6 +45,15 @@ export default function RegisterRenterPage() {
     if (result.error) {
       setError(result.error);
       setLoading(false);
+      return;
+    }
+
+    // A guest who signed up to book goes straight back to the vehicle. (With
+    // email confirmation on there is no session yet, so they see the screen below.)
+    if (result.signedIn && next) {
+      toast("Account created!", "success");
+      router.replace(next);
+      router.refresh();
       return;
     }
 

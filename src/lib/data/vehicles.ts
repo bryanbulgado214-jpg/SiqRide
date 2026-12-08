@@ -41,7 +41,7 @@ export async function searchVehicles(
     .select(
       `
       *,
-      owner:profiles!vehicles_owner_id_fkey(full_name, avatar_url),
+      owner:public_profiles!vehicles_owner_id_fkey(full_name, avatar_url),
       photos:vehicle_photos(photo_url, sort_order)
     `
     )
@@ -103,7 +103,7 @@ export async function getVehicle(
     .select(
       `
       *,
-      owner:profiles!vehicles_owner_id_fkey(full_name, avatar_url),
+      owner:public_profiles!vehicles_owner_id_fkey(full_name, avatar_url),
       photos:vehicle_photos(photo_url, sort_order)
     `
     )
@@ -139,7 +139,7 @@ export async function getVehicleReviews(vehicleId: string) {
     .select(
       `
       *,
-      reviewer:profiles!reviews_reviewer_id_fkey(full_name, avatar_url)
+      reviewer:public_profiles!reviews_reviewer_id_fkey(full_name, avatar_url)
     `
     )
     .eq("vehicle_id", vehicleId)

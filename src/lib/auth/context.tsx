@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import type { User } from "@supabase/supabase-js";
 import type { Profile } from "@/lib/schemas";
@@ -95,6 +96,45 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     return () => subscription.unsubscribe();
   }, [configured]);
+
+  // Login and logout are server actions: they change the session cookie on the
+  // server, and the browser client fires no auth event for that. So on every
+  // page change, compare the cookie's user with ours and catch up if the
+  // account changed (otherwise the badge and chats keep using the old user).
+  const pathname = usePathname();
+  const userId = user?.id ?? null;
+  useEffect(() => {
+    if (!configured || loading) return;
+    const supabase = createClient();
+    let cancelled = false;
+
+    (async () => {
+      // Reads the cookie, no network call.
+      const { data: { session } } = await supabase.auth.getSession();
+      const sessionUserId = session?.user.id ?? null;
+      if (cancelled || sessionUserId === userId) return;
+
+      // Live updates must use the new account's token before anything subscribes.
+      await supabase.realtime.setAuth(session?.access_token ?? null);
+      if (!session) {
+        setUser(null);
+        setProfile(null);
+        return;
+      }
+      const { data } = await supabase
+        .from("profiles")
+        .select("*")
+        .eq("id", session.user.id)
+        .single();
+      if (cancelled) return;
+      setUser(session.user);
+      setProfile(data as Profile | null);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pathname, configured, loading, userId]);
 
   return (
     <AuthContext.Provider value={{ user, profile, loading, isConfigured: configured }}>

@@ -19,7 +19,7 @@ const SUPABASE_STUBS = `
   CREATE ROLE service_role NOLOGIN BYPASSRLS;
 
   CREATE SCHEMA auth;
-  CREATE TABLE auth.users (id uuid PRIMARY KEY, email text);
+  CREATE TABLE auth.users (id uuid PRIMARY KEY, email text, raw_user_meta_data jsonb);
   CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS
     $$ SELECT nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
 
@@ -34,15 +34,17 @@ const SUPABASE_STUBS = `
   GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated, service_role;
 `
 
-// Supabase grants table access to the API roles by default; RLS does the filtering.
+// Like Supabase, grant the API roles access to new tables as they are created
+// (default privileges); RLS does the filtering. A migration can still REVOKE.
 const SUPABASE_GRANTS = `
-  GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
-  GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
+  ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
+  ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
 `
 
 async function migratedDb() {
   const db = new PGlite()
   await db.exec(SUPABASE_STUBS)
+  await db.exec(SUPABASE_GRANTS)
   for (const file of readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort()) {
     try {
       await db.exec(readFileSync(join(MIGRATIONS_DIR, file), 'utf8'))
@@ -50,7 +52,6 @@ async function migratedDb() {
       throw new Error(`${file}: ${err.message}`)
     }
   }
-  await db.exec(SUPABASE_GRANTS)
   return db
 }
 
@@ -78,8 +79,9 @@ async function fixtureDb() {
   const db = await migratedDb()
   const roles = { admin: 'admin', renter: 'renter', unverified: 'renter', owner: 'owner', pendingOwner: 'owner', driver: 'driver', stranger: 'renter' }
   for (const [name, uid] of Object.entries(U)) {
-    await db.query('INSERT INTO auth.users (id, email) VALUES ($1, $2)', [uid, `${name}@test.local`])
-    await db.query('INSERT INTO profiles (id, role, full_name, email) VALUES ($1, $2, $3, $4)', [uid, roles[name], name, `${name}@test.local`])
+    // The on_auth_user_created trigger creates the profile; admin can't be chosen at sign-up, so set roles after.
+    await db.query('INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES ($1, $2, $3)', [uid, `${name}@test.local`, { full_name: name }])
+    await db.query('UPDATE profiles SET role = $2 WHERE id = $1', [uid, roles[name]])
   }
   await db.query(`INSERT INTO renter_verifications (renter_id, status) VALUES ($1, 'approved'), ($2, 'pending')`, [U.renter, U.unverified])
   await db.query(`INSERT INTO owner_driver_applications (applicant_id, owner_role, status) VALUES ($1, 'owner', 'approved'), ($2, 'owner', 'pending'), ($3, 'driver', 'approved')`, [U.owner, U.pendingOwner, U.driver])
@@ -119,6 +121,8 @@ test('all migrations and the seed data load', async () => {
   for (const uid of new Set(seed.match(/'00000000-0000-0000-0000-\d{12}'/g) ?? [])) {
     await db.query('INSERT INTO auth.users (id) VALUES ($1) ON CONFLICT DO NOTHING', [uid.slice(1, -1)])
   }
+  // seed.sql inserts its own profiles (it predates the sign-up trigger), so drop the auto-created ones
+  await db.exec('DELETE FROM profiles')
   await db.exec(seed)
 })
 
@@ -134,10 +138,27 @@ test('a user cannot make themselves admin', async () => {
   )
 })
 
-test('sign-up cannot choose the admin role, but renter/owner/driver are fine', async () => {
+test('sign-up creates the profile from metadata, and never as admin', async () => {
   const db = await fixtureDb()
-  const newUser = id(50)
+  const signUp = (n, meta) =>
+    db.query('INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES ($1, $2, $3)', [id(n), `u${n}@test.local`, meta])
+  const profile = async (n) => (await db.query('SELECT role, full_name, email, phone FROM profiles WHERE id = $1', [id(n)])).rows[0]
+
+  await signUp(50, { full_name: 'Ana Reyes', role: 'owner', phone: '+639171234567' })
+  assert.deepEqual(await profile(50), { role: 'owner', full_name: 'Ana Reyes', email: 'u50@test.local', phone: '+639171234567' })
+
+  await signUp(51, { full_name: 'Sneaky', role: 'admin' })
+  assert.equal((await profile(51)).role, 'renter')
+
+  await signUp(52, null) // no metadata at all
+  assert.deepEqual(await profile(52), { role: 'renter', full_name: 'u52', email: 'u52@test.local', phone: null })
+})
+
+test('a user cannot insert their own profile as admin', async () => {
+  const db = await fixtureDb()
+  const newUser = id(53)
   await db.query('INSERT INTO auth.users (id) VALUES ($1)', [newUser])
+  await db.query('DELETE FROM profiles WHERE id = $1', [newUser]) // as if the trigger hadn't run
   await as(db, newUser, async () => {
     await assert.rejects(db.query(`INSERT INTO profiles (id, role, full_name, email) VALUES ($1, 'admin', 'x', 'x@test.local')`, [newUser]), /Cannot sign up with role admin/)
     await db.query(`INSERT INTO profiles (id, role, full_name, email) VALUES ($1, 'owner', 'x', 'x@test.local')`, [newUser])
@@ -205,8 +226,7 @@ test('an applicant cannot approve their own owner application', async () => {
 test('admin approval of a driver application sets the driver role', async () => {
   const db = await fixtureDb()
   const newDriver = id(51)
-  await db.query('INSERT INTO auth.users (id) VALUES ($1)', [newDriver])
-  await db.query(`INSERT INTO profiles (id, role, full_name, email) VALUES ($1, 'renter', 'd', 'd@test.local')`, [newDriver])
+  await db.query('INSERT INTO auth.users (id) VALUES ($1)', [newDriver]) // trigger creates a renter profile
   await db.query(`INSERT INTO owner_driver_applications (applicant_id, owner_role, status) VALUES ($1, 'driver', 'pending')`, [newDriver])
   await as(db, U.admin, () => db.query(`UPDATE owner_driver_applications SET status = 'approved' WHERE applicant_id = $1`, [newDriver]))
   assert.equal((await db.query('SELECT role FROM profiles WHERE id = $1', [newDriver])).rows[0].role, 'driver')
@@ -296,6 +316,23 @@ test('another user cannot accept, cancel or pay for someone else’s booking', a
   })
   await as(db, U.driver, () => db.query(`UPDATE bookings SET status = 'accepted_awaiting_payment' WHERE id = $1`, [b.id]))
   assert.equal(await status(db, 'bookings', b.id), 'pending_owner_response')
+})
+
+test('app_settings turns mock payments on, and API users cannot read or change it', async () => {
+  const db = await fixtureDb()
+  const b = await as(db, U.renter, () => insertBooking(db, U.renter))
+  await as(db, U.owner, () => db.query(`UPDATE bookings SET status = 'accepted_awaiting_payment' WHERE id = $1`, [b.id]))
+
+  await as(db, U.renter, async () => {
+    await assert.rejects(db.query(`INSERT INTO app_settings (key, value) VALUES ('allow_mock_payments', 'on')`), /permission denied/)
+    await assert.rejects(db.query(`SELECT * FROM app_settings`), /permission denied/)
+    await assert.rejects(db.query(`SELECT app_setting('allow_mock_payments')`), /permission denied/)
+    await assert.rejects(db.query('SELECT confirm_mock_payment($1)', [b.id]), /Mock payments are disabled/)
+  })
+
+  await db.exec(`INSERT INTO app_settings (key, value) VALUES ('allow_mock_payments', 'on')`)
+  await as(db, U.renter, () => db.query('SELECT confirm_mock_payment($1)', [b.id]))
+  assert.equal(await status(db, 'bookings', b.id), 'paid_confirmed')
 })
 
 test('renters cannot insert payments directly', async () => {
@@ -418,4 +455,101 @@ test('a review must match the booking’s vehicle and owner', async () => {
     )
     await db.query(`INSERT INTO reviews (booking_id, reviewer_id, vehicle_id, owner_id, vehicle_rating, owner_rating) VALUES ($1, $2, $3, $4, 5, 5)`, [b.id, U.renter, VEHICLE, U.owner])
   })
+})
+
+// ── Guest browsing (00008) ──────────────────────────────────
+
+/** Run fn as a signed-out visitor (the anon role), then return to superuser. */
+async function asGuest(db, fn) {
+  await db.query(`SELECT set_config('request.jwt.claim.sub', '', false)`)
+  await db.exec('SET ROLE anon')
+  try {
+    return await fn()
+  } finally {
+    await db.exec('RESET ROLE')
+  }
+}
+
+test('guests can browse approved listings, photos, reviews and owner names, nothing else', async () => {
+  const db = await fixtureDb()
+  const PENDING = id(101)
+  await db.query(`INSERT INTO vehicles (id, owner_id, type, make, model, year, plate_number, daily_rate, location, status) VALUES ($1, $2, 'scooter', 'Yamaha', 'Mio', 2023, 'XYZ 789', 400, 'Larena', 'pending_approval')`, [PENDING, U.owner])
+  await db.query(`INSERT INTO vehicle_photos (vehicle_id, photo_url) VALUES ($1, 'https://x/approved.jpg'), ($2, 'https://x/pending.jpg')`, [VEHICLE, PENDING])
+  const b = await insertBooking(db, U.renter, { owner_id: U.owner, status: 'completed' })
+  await db.query(`INSERT INTO reviews (booking_id, reviewer_id, vehicle_id, owner_id, vehicle_rating, owner_rating, comment) VALUES ($1, $2, $3, $4, 5, 4, 'Smooth ride')`, [b.id, U.renter, VEHICLE, U.owner])
+
+  await asGuest(db, async () => {
+    assert.deepEqual((await db.query('SELECT id FROM vehicles')).rows.map((r) => r.id), [VEHICLE])
+    assert.deepEqual((await db.query('SELECT photo_url FROM vehicle_photos')).rows.map((r) => r.photo_url), ['https://x/approved.jpg'])
+    assert.equal((await db.query('SELECT comment FROM reviews')).rows[0].comment, 'Smooth ride')
+
+    // Names of the owner and the reviewer, but no contact details and no other users
+    const names = (await db.query('SELECT * FROM public_profiles ORDER BY full_name')).rows
+    assert.deepEqual(names.map((r) => r.full_name), ['owner', 'renter'])
+    assert.deepEqual(Object.keys(names[0]).sort(), ['avatar_url', 'full_name', 'id'])
+
+    assert.equal((await db.query('SELECT * FROM profiles')).rows.length, 0)
+    assert.equal((await db.query('SELECT * FROM bookings')).rows.length, 0)
+    assert.equal((await db.query('SELECT * FROM renter_verifications')).rows.length, 0)
+  })
+})
+
+test('owner email and phone are only visible to renters who booked with them', async () => {
+  const db = await fixtureDb()
+  await db.query(`UPDATE profiles SET phone = '09171234567' WHERE id = $1`, [U.owner])
+
+  await as(db, U.stranger, async () => {
+    assert.equal((await db.query('SELECT phone FROM profiles WHERE id = $1', [U.owner])).rows.length, 0)
+    assert.equal((await db.query('SELECT full_name FROM public_profiles WHERE id = $1', [U.owner])).rows[0].full_name, 'owner')
+  })
+
+  await as(db, U.renter, () => insertBooking(db, U.renter))
+  await as(db, U.renter, async () => {
+    assert.equal((await db.query('SELECT phone FROM profiles WHERE id = $1', [U.owner])).rows[0].phone, '09171234567')
+  })
+})
+
+test('the vehicle-photos bucket is public and the document buckets stay private', async () => {
+  const db = await migratedDb()
+  const rows = (await db.query('SELECT id, public FROM storage.buckets ORDER BY id')).rows
+  assert.deepEqual(Object.fromEntries(rows.map((r) => [r.id, r.public])), { ids: false, licenses: false, selfies: false, 'vehicle-photos': true })
+})
+
+// ── Notifications (00009) ───────────────────────────────────
+
+test('a new message notifies the other person, one unread notification per chat', async () => {
+  const db = await fixtureDb()
+  const conv = (await db.query('INSERT INTO conversations (renter_id, owner_driver_id) VALUES ($1, $2) RETURNING id', [U.renter, U.owner])).rows[0].id
+  const send = (uid, body) => as(db, uid, () => db.query('INSERT INTO messages (conversation_id, sender_id, body) VALUES ($1, $2, $3)', [conv, uid, body]))
+  const notes = async (uid) => (await db.query('SELECT title, body, link, read FROM notifications WHERE user_id = $1 ORDER BY created_at', [uid])).rows
+
+  await send(U.renter, 'Hi! Is the helmet included?')
+  await send(U.renter, 'Also, can I pick up at 8am?')
+  let owner = await notes(U.owner)
+  assert.equal(owner.length, 1)
+  assert.deepEqual(owner[0], { title: 'New message from renter', body: 'Also, can I pick up at 8am?', link: `/owner/messages/${conv}`, read: false })
+
+  // Once read, the next message starts a new notification
+  await as(db, U.owner, () => db.query('UPDATE notifications SET read = true WHERE user_id = $1', [U.owner]))
+  await send(U.renter, 'Thanks!')
+  owner = await notes(U.owner)
+  assert.deepEqual(owner.map((n) => [n.body, n.read]), [['Also, can I pick up at 8am?', true], ['Thanks!', false]])
+
+  // Replies notify the renter, linking to the renter's chat page
+  await send(U.owner, 'Yes, helmet included. 8am works.')
+  assert.deepEqual((await notes(U.renter)).map((n) => n.link), [`/renter/messages/${conv}`])
+  assert.equal((await notes(U.stranger)).length, 0)
+})
+
+test('users can mark their own notifications read, and change nothing else', async () => {
+  const db = await fixtureDb()
+  await db.query(`INSERT INTO notifications (user_id, title, body) VALUES ($1, 'Booking accepted!', 'See you soon'), ($2, 'Other', 'Not yours')`, [U.renter, U.owner])
+
+  await as(db, U.renter, async () => {
+    await db.query('UPDATE notifications SET read = true WHERE user_id = $1', [U.renter])
+    await assert.rejects(db.query(`UPDATE notifications SET title = 'Payment refunded' WHERE user_id = $1`, [U.renter]), /Only the read flag/)
+    await db.query('UPDATE notifications SET read = true WHERE user_id = $1', [U.owner]) // RLS: matches no rows
+  })
+  const rows = (await db.query('SELECT user_id, title, read FROM notifications ORDER BY title')).rows
+  assert.deepEqual(rows.map((r) => [r.title, r.read]), [['Booking accepted!', true], ['Other', false]])
 })

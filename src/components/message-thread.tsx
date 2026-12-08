@@ -3,6 +3,9 @@
 import { useState, useEffect, useRef } from "react";
 import { TopBar, Avatar } from "@/components/ui";
 import { getMessages, sendMessage, Message } from "@/lib/data/messages";
+import { markConversationNotificationsRead } from "@/lib/data/notifications";
+import { notificationsChanged } from "@/lib/notifications/use-unread-notifications";
+import { createClient } from "@/lib/supabase/client";
 
 interface Props {
   conversationId: string;
@@ -27,6 +30,32 @@ export function MessageThread({ conversationId }: Props) {
         setCurrentUserId(data.currentUserId);
       }
     });
+  }, [conversationId]);
+
+  // Opening the chat clears its "New message" notification.
+  useEffect(() => {
+    markConversationNotificationsRead(conversationId).then(notificationsChanged);
+  }, [conversationId]);
+
+  // Live: show new messages without reloading (Realtime applies the messages RLS).
+  useEffect(() => {
+    const supabase = createClient();
+    const channel = supabase
+      .channel(`messages:${conversationId}`)
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "messages", filter: `conversation_id=eq.${conversationId}` },
+        (payload) => {
+          const m = payload.new as Message;
+          setMessages((prev) => (prev.some((p) => p.id === m.id) ? prev : [...prev, m]));
+          // Seen here, so it should not stay unread in Alerts.
+          markConversationNotificationsRead(conversationId).then(notificationsChanged);
+        }
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, [conversationId]);
 
   useEffect(() => {
