@@ -9,7 +9,8 @@
     "lint": "eslint",
     "test:db": "node --test supabase/tests/*.test.mjs",
     "db:bundle": "node supabase/bundle.mjs",
-    "test:unit": "node --test src/lib/verification/*.test.mjs"
+    "test:unit": "node --test src/lib/verification/*.test.mjs",
+    "icons": "node scripts/make-icons.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",

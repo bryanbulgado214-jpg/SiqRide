@@ -3,6 +3,7 @@ import { Card, SectionTitle, VehicleImg } from "@/components/ui";
 import { IconMapPin, IconSearch, IconStar, IconTuktuk } from "@/components/icons";
 import { isSignedIn } from "@/lib/auth/session";
 import { searchVehicles } from "@/lib/data/vehicles";
+import { InstallPrompt } from "@/components/install-prompt";
 
 const FEATURED_COUNT = 6;
 
@@ -50,6 +51,8 @@ export default async function RenterHomePage() {
             </Card>
           </Link>
         </div>
+
+        <InstallPrompt />
 
         {/* Available vehicles */}
         <div>

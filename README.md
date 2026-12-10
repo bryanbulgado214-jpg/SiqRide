@@ -114,3 +114,4 @@ Then run **only the new file** in the SQL editor of each Supabase project.
 | `npm run test:db` | Database security tests (PGlite) |
 | `npm run test:unit` | Unit tests (license check decisions) |
 | `npm run db:bundle` | Bundle all migrations into `supabase/setup.sql` |
+| `npm run icons` | Rebuild the app icons from `public/brand/siqride-logo.png` |

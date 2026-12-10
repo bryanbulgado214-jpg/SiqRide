@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { isGuestBrowsable, safeNext } from "@/lib/safe-next";
 
-const PUBLIC_PATHS = ["/", "/login", "/register", "/forgot-password", "/help"];
+const PUBLIC_PATHS = ["/", "/login", "/register", "/forgot-password", "/help", "/offline"];
 const PUBLIC_PREFIXES = ["/register/"];
 
 function isPublic(pathname: string) {
@@ -132,6 +132,7 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    // The app manifest, service worker and icons are public files: no session needed
+    "/((?!_next/static|_next/image|favicon.ico|icon.png|sw\\.js|manifest\\.webmanifest|icons/|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };
