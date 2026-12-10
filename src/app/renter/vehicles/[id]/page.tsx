@@ -136,17 +136,23 @@ export default async function VehicleDetailPage({ params, searchParams }: Props)
         {/* Owner info */}
         {vehicle.owner && (
           <Card>
-            <h3 className="text-sm font-semibold text-ink mb-2">Owner</h3>
+            <h3 className="text-sm font-semibold text-ink mb-2">
+              {vehicle.owner.business_name ? "Rented by" : "Owner"}
+            </h3>
             <div className="flex items-center gap-3">
               <Avatar
-                name={vehicle.owner.full_name}
+                name={vehicle.owner.business_name ?? vehicle.owner.full_name}
                 src={vehicle.owner.avatar_url}
               />
               <div>
                 <p className="text-sm font-medium text-ink">
-                  {vehicle.owner.full_name}
+                  {vehicle.owner.business_name ?? vehicle.owner.full_name}
                 </p>
-                <p className="text-xs text-muted">Verified owner</p>
+                <p className="text-xs text-muted">
+                  {vehicle.owner.business_name
+                    ? `Verified rental business · ${vehicle.owner.listed_vehicles} vehicle${vehicle.owner.listed_vehicles === 1 ? "" : "s"} on SiqRide`
+                    : "Verified owner"}
+                </p>
               </div>
             </div>
           </Card>

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { TopBar, Card, Avatar, StatusBadge } from "@/components/ui";
 import { LogoutButton } from "@/components/logout-button";
+import { EmailAlertsToggle } from "@/components/email-alerts-toggle";
 import { useAuth } from "@/lib/auth/context";
 import { IconCar, IconCalendar, IconDollar, IconMessage, IconBell, IconHelp } from "@/components/icons";
 
@@ -57,6 +58,8 @@ export default function OwnerProfilePage() {
             </Link>
           ))}
         </Card>
+
+        <EmailAlertsToggle />
 
         <LogoutButton />
       </div>

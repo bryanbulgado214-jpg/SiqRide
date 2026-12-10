@@ -25,14 +25,14 @@ async function shrink(file: File): Promise<Blob> {
 }
 
 /**
- * Uploads a photo (license, selfie, payment screenshot) from the browser
- * straight to the user's own folder in a private bucket (storage policies only
- * allow `<user id>/...`).
+ * Uploads a photo (license, ID, selfie, vehicle papers or listing photo) from
+ * the browser straight to the user's own folder (storage policies only allow
+ * `<user id>/...`). All buckets are private except vehicle-photos.
  * Going direct avoids sending photos through a server action, which has a
  * small body size limit. Returns the stored path.
  */
 export async function uploadPrivatePhoto(
-  bucket: "licenses" | "selfies" | "payment-proofs",
+  bucket: "licenses" | "selfies" | "ids" | "payment-proofs" | "vehicle-docs" | "vehicle-photos",
   userId: string,
   name: string,
   file: File

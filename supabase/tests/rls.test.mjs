@@ -86,8 +86,8 @@ async function fixtureDb() {
     await db.query('UPDATE profiles SET role = $2 WHERE id = $1', [uid, roles[name]])
   }
   await db.query(`INSERT INTO renter_verifications (renter_id, status) VALUES ($1, 'approved'), ($2, 'pending')`, [U.renter, U.unverified])
-  await db.query('DELETE FROM notifications') // the pending verification above alerted the admin; start clean
   await db.query(`INSERT INTO owner_driver_applications (applicant_id, owner_role, status) VALUES ($1, 'owner', 'approved'), ($2, 'owner', 'pending'), ($3, 'driver', 'approved')`, [U.owner, U.pendingOwner, U.driver])
+  await db.query('DELETE FROM notifications') // the pending verification and application above alerted the admin; start clean
   await db.query(`INSERT INTO vehicles (id, owner_id, type, make, model, year, plate_number, daily_rate, location, status) VALUES ($1, $2, 'scooter', 'Honda', 'Click 125i', 2024, 'ABC 123', $3, 'Siquijor Port', 'approved')`, [VEHICLE, U.owner, VEHICLE_RATE])
   // Where renters pay this owner (needed before accepting bookings, 00012)
   await db.query(`INSERT INTO owner_payment_details (owner_id, gcash_number, gcash_name) VALUES ($1, '09171234567', 'Owner Santos')`, [U.owner])
@@ -445,7 +445,8 @@ test('an owner cannot approve their own listing', async () => {
       db.query(`INSERT INTO vehicles (owner_id, type, make, model, year, plate_number, daily_rate, location, status) VALUES ($1, 'scooter', 'Yamaha', 'Mio', 2023, 'X', 300, 'Lazi', 'approved')`, [U.owner]),
       /must be reviewed by an admin/,
     )
-    const v = (await db.query(`INSERT INTO vehicles (owner_id, type, make, model, year, plate_number, daily_rate, location, status) VALUES ($1, 'scooter', 'Yamaha', 'Mio', 2023, 'X', 300, 'Lazi', 'pending_approval') RETURNING id`, [U.owner])).rows[0]
+    const papers = await uploadVehiclePapers(db, U.owner)
+    const v = (await db.query(`INSERT INTO vehicles (owner_id, type, make, model, year, plate_number, daily_rate, location, status, cr_url, or_url) VALUES ($1, 'scooter', 'Yamaha', 'Mio', 2023, 'X', 300, 'Lazi', 'pending_approval', $2, $3) RETURNING id`, [U.owner, papers.cr, papers.or])).rows[0]
     await assert.rejects(db.query(`UPDATE vehicles SET status = 'approved' WHERE id = $1`, [v.id]), /needs an admin/)
   })
 })
@@ -687,7 +688,8 @@ test('guests can browse approved listings, photos, reviews and owner names, noth
     // Names of the owner and the reviewer, but no contact details and no other users
     const names = (await db.query('SELECT * FROM public_profiles ORDER BY full_name')).rows
     assert.deepEqual(names.map((r) => r.full_name), ['owner', 'renter'])
-    assert.deepEqual(Object.keys(names[0]).sort(), ['avatar_url', 'full_name', 'id'])
+    // Public display details only (business name and listing count from 00017): never email or phone
+    assert.deepEqual(Object.keys(names[0]).sort(), ['avatar_url', 'business_name', 'full_name', 'id', 'listed_vehicles'])
 
     assert.equal((await db.query('SELECT * FROM profiles')).rows.length, 0)
     assert.equal((await db.query('SELECT * FROM bookings')).rows.length, 0)
@@ -713,7 +715,7 @@ test('owner email and phone are only visible to renters who booked with them', a
 test('the vehicle-photos bucket is public and the document buckets stay private', async () => {
   const db = await migratedDb()
   const rows = (await db.query('SELECT id, public FROM storage.buckets ORDER BY id')).rows
-  assert.deepEqual(Object.fromEntries(rows.map((r) => [r.id, r.public])), { ids: false, licenses: false, 'payment-proofs': false, selfies: false, 'vehicle-photos': true })
+  assert.deepEqual(Object.fromEntries(rows.map((r) => [r.id, r.public])), { ids: false, licenses: false, 'payment-proofs': false, selfies: false, 'vehicle-docs': false, 'vehicle-photos': true })
 })
 
 // ── Notifications (00009) ───────────────────────────────────
@@ -1127,4 +1129,228 @@ test('a booking can carry a pinned pickup point on Siquijor, fixed once the requ
   // The owner sees it; a stranger doesn't
   await as(db, U.owner, async () => assert.equal((await db.query('SELECT pickup_lat FROM bookings WHERE id = $1', [b.id])).rows[0].pickup_lat, PORT.pickup_lat))
   await as(db, U.stranger, async () => assert.equal((await db.query('SELECT pickup_lat FROM bookings WHERE id = $1', [b.id])).rows.length, 0))
+})
+
+// ── Owner applications (00016) ──────────────────────────────
+
+test('owner applications need the applicant’s own ID and selfie, reach admins, and need a reason to reject', async () => {
+  const db = await fixtureDb()
+  const applicant = id(52)
+  await db.query('INSERT INTO auth.users (id, raw_user_meta_data) VALUES ($1, $2)', [applicant, { full_name: 'Maria Owner', role: 'owner' }])
+  const upload = async (uid, bucket, name) => {
+    const path = `${uid}/${name}.jpg`
+    await db.query(`INSERT INTO storage.objects (bucket_id, name, owner) VALUES ($1, $2, $3)`, [bucket, path, uid])
+    return path
+  }
+  const apply = (row) => {
+    const full = { applicant_id: applicant, owner_role: 'owner', status: 'pending', id_type: 'philsys', municipality: 'Larena', ...row }
+    const cols = Object.keys(full)
+    return db.query(`INSERT INTO owner_driver_applications (${cols.join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING *`, Object.values(full))
+  }
+
+  const idFront = await upload(applicant, 'ids', 'id-front')
+  const selfie = await upload(applicant, 'selfies', 'selfie')
+  const othersId = await upload(U.renter, 'ids', 'id-front')
+  await as(db, applicant, async () => {
+    await assert.rejects(apply({}), /Upload a photo of your ID and a selfie/)
+    await assert.rejects(apply({ id_url: othersId, selfie_url: selfie }), /Upload a photo of your ID and a selfie/)
+    await assert.rejects(apply({ id_url: idFront, selfie_url: selfie, municipality: null }), /town where you're based/)
+    await assert.rejects(apply({ id_url: idFront, selfie_url: selfie, owner_role: 'driver', id_type: 'passport' }), /driver's license/)
+    await assert.rejects(apply({ id_url: idFront, selfie_url: selfie, status: 'approved' }), /Only an admin/)
+    const row = (await apply({ id_url: idFront, selfie_url: selfie, address: '  Brgy. Tigbawan  ' })).rows[0]
+    assert.equal(row.address, 'Brgy. Tigbawan')
+    assert.ok(row.submitted_at)
+    // While pending it can't be changed (the update policy only matches rejected applications)
+    await db.query(`UPDATE owner_driver_applications SET municipality = 'Maria' WHERE applicant_id = $1`, [applicant])
+  })
+  const app = async () => (await db.query('SELECT * FROM owner_driver_applications WHERE applicant_id = $1', [applicant])).rows[0]
+  assert.equal((await app()).municipality, 'Larena')
+  assert.deepEqual((await notificationsFor(db, U.admin)).at(-1), { title: 'Owner application to review', link: '/admin/owner-driver-approvals' })
+
+  // Admins can see the photos; other users can't
+  const sees = (uid) => as(db, uid, async () => (await db.query(`SELECT name FROM storage.objects WHERE bucket_id = 'ids' AND name = $1`, [idFront])).rows.length)
+  assert.equal(await sees(U.admin), 1)
+  assert.equal(await sees(U.owner), 0)
+
+  await as(db, U.admin, async () => {
+    await assert.rejects(db.query(`UPDATE owner_driver_applications SET status = 'rejected' WHERE applicant_id = $1`, [applicant]), /Say why/)
+    await db.query(`UPDATE owner_driver_applications SET status = 'rejected', admin_notes = 'The ID photo is blurry' WHERE applicant_id = $1`, [applicant])
+  })
+
+  // Resubmit with a sharper photo
+  const sharper = await upload(applicant, 'ids', 'id-front-2')
+  await as(db, applicant, () => db.query(`UPDATE owner_driver_applications SET status = 'pending', id_url = $2 WHERE applicant_id = $1`, [applicant, sharper]))
+  assert.deepEqual([(await app()).status, (await app()).admin_notes], ['pending', 'The ID photo is blurry'])
+  const alerts = await db.query(`SELECT body FROM notifications WHERE user_id = $1 AND title = 'Owner application to review' ORDER BY created_at`, [U.admin])
+  assert.match(alerts.rows.at(-1).body, /Maria Owner applied as a scooter owner in Larena \(resubmitted/)
+
+  await as(db, U.admin, () => db.query(`UPDATE owner_driver_applications SET status = 'approved' WHERE applicant_id = $1`, [applicant]))
+  assert.equal((await db.query('SELECT role FROM profiles WHERE id = $1', [applicant])).rows[0].role, 'owner')
+  assert.equal((await db.query('SELECT is_approved_owner($1) AS ok', [applicant])).rows[0].ok, true)
+})
+
+// ── Rental businesses and fleets (00017) ────────────────────
+
+/** Photos of a vehicle's CR and OR in the owner's vehicle-docs folder. */
+async function uploadVehiclePapers(db, uid, tag = '') {
+  const cr = `${uid}/cr${tag}-${Math.random().toString(36).slice(2)}.jpg`
+  const or = `${uid}/or${tag}-${Math.random().toString(36).slice(2)}.jpg`
+  await db.query(`INSERT INTO storage.objects (bucket_id, name, owner) VALUES ('vehicle-docs', $1, $3), ('vehicle-docs', $2, $3)`, [cr, or, uid])
+  return { cr, or }
+}
+
+test('a rental business applies with its registration and permit, and renters see its name', async () => {
+  const db = await fixtureDb()
+  const shop = id(53)
+  await db.query('INSERT INTO auth.users (id, raw_user_meta_data) VALUES ($1, $2)', [shop, { full_name: 'Pedro Shop', role: 'owner' }])
+  const up = async (bucket, name) => {
+    const path = `${shop}/${name}.jpg`
+    await db.query(`INSERT INTO storage.objects (bucket_id, name, owner) VALUES ($1, $2, $3)`, [bucket, path, shop])
+    return path
+  }
+  const idFront = await up('ids', 'id-front')
+  const selfie = await up('selfies', 'selfie')
+  const permit = await up('ids', 'business-permit')
+  const othersPermit = `${U.owner}/business-permit.jpg`
+  await db.query(`INSERT INTO storage.objects (bucket_id, name, owner) VALUES ('ids', $1, $2)`, [othersPermit, U.owner])
+  const apply = (row) => {
+    const full = { applicant_id: shop, owner_role: 'owner', status: 'pending', id_type: 'philsys', municipality: 'San Juan', id_url: idFront, selfie_url: selfie,
+      account_type: 'business', business_name: 'Pedro Scooter Rentals', business_reg_type: 'dti', business_reg_number: 'abc-12345', business_permit_url: permit, fleet_size: 8, ...row }
+    const cols = Object.keys(full)
+    return db.query(`INSERT INTO owner_driver_applications (${cols.join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING *`, Object.values(full))
+  }
+  await as(db, shop, async () => {
+    await assert.rejects(apply({ business_name: ' ' }), /business name/)
+    await assert.rejects(apply({ business_reg_number: null }), /registration number/)
+    await assert.rejects(apply({ business_permit_url: null }), /business permit/)
+    await assert.rejects(apply({ business_permit_url: othersPermit }), /business permit/)
+    await assert.rejects(apply({ owner_role: 'driver', id_type: 'drivers_license' }), /rents out vehicles/)
+    const row = (await apply({})).rows[0]
+    assert.equal(row.business_reg_number, 'ABC-12345')
+  })
+  assert.match((await db.query(`SELECT body FROM notifications WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`, [U.admin])).rows[0].body, /rental business \(Pedro Scooter Rentals\) in San Juan/)
+  await as(db, U.admin, () => db.query(`UPDATE owner_driver_applications SET status = 'approved' WHERE applicant_id = $1`, [shop]))
+
+  // The fleet: each scooter has its own papers and needs its own approval
+  const fleet = []
+  await as(db, shop, async () => {
+    for (const plate of ['111 AAA', '222 BBB']) {
+      const p = await uploadVehiclePapers(db, shop)
+      fleet.push((await db.query(`INSERT INTO vehicles (owner_id, type, make, model, year, plate_number, daily_rate, location, status, cr_url, or_url) VALUES ($1, 'scooter', 'Honda', 'Beat', 2023, $2, 350, 'San Juan', 'pending_approval', $3, $4) RETURNING id`, [shop, plate, p.cr, p.or])).rows[0].id)
+    }
+  })
+  await as(db, U.admin, () => db.query(`UPDATE vehicles SET status = 'approved' WHERE id = ANY($1)`, [fleet]))
+  const seen = await asGuest(db, () => db.query(`SELECT business_name, listed_vehicles FROM public_profiles WHERE id = $1`, [shop]))
+  assert.deepEqual(seen.rows[0], { business_name: 'Pedro Scooter Rentals', listed_vehicles: 2 })
+  // Individual owners have no business name
+  assert.equal((await asGuest(db, () => db.query(`SELECT business_name FROM public_profiles WHERE id = $1`, [U.owner]))).rows[0].business_name, null)
+})
+
+test('every listed vehicle needs its own CR and OR, a plate not already listed, and re-review when they change', async () => {
+  const db = await fixtureDb()
+  const insert = (row) => {
+    const full = { owner_id: U.owner, type: 'scooter', make: 'Yamaha', model: 'Mio', year: 2023, plate_number: 'NEW 1', daily_rate: 300, location: 'Lazi', status: 'pending_approval', ...row }
+    const cols = Object.keys(full)
+    return db.query(`INSERT INTO vehicles (${cols.join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING *`, Object.values(full))
+  }
+  const mine = await uploadVehiclePapers(db, U.owner)
+  const theirs = await uploadVehiclePapers(db, U.renter)
+  await as(db, U.owner, async () => {
+    await assert.rejects(insert({}), /CR and latest OR/)
+    await assert.rejects(insert({ cr_url: theirs.cr, or_url: theirs.or }), /CR and latest OR/)
+    // Same plate as the fixture's listed scooter ('ABC 123'), written differently
+    await assert.rejects(insert({ plate_number: 'abc-123', cr_url: mine.cr, or_url: mine.or }), /already listed/)
+    // A draft can be saved without papers, but not sent for review
+    const draft = (await insert({ status: 'draft', plate_number: 'drf  9' })).rows[0]
+    assert.equal(draft.plate_number, 'DRF 9')
+    await assert.rejects(db.query(`UPDATE vehicles SET status = 'pending_approval' WHERE id = $1`, [draft.id]), /CR and latest OR/)
+    const v = (await insert({ cr_url: mine.cr, or_url: mine.or })).rows[0]
+    assert.ok(v.submitted_at)
+    const second = await uploadVehiclePapers(db, U.owner, '2')
+    await insert({ plate_number: 'NEW 2', cr_url: second.cr, or_url: second.or })
+  })
+  // Two new listings, one alert
+  assert.deepEqual((await notificationsFor(db, U.admin)).map((n) => n.title), ['Listings to review'])
+
+  await as(db, U.admin, async () => {
+    await assert.rejects(db.query(`UPDATE vehicles SET status = 'rejected' WHERE plate_number = 'NEW 2'`), /Say why/)
+    await db.query(`UPDATE vehicles SET status = 'rejected', admin_notes = 'The OR has expired' WHERE plate_number = 'NEW 2'`)
+  })
+
+  // Price changes keep an approved listing live; new papers or plate send it back for review
+  const fresh = await uploadVehiclePapers(db, U.owner, '3')
+  await as(db, U.owner, async () => {
+    await db.query(`UPDATE vehicles SET daily_rate = 520 WHERE id = $1`, [VEHICLE])
+    assert.equal(await status(db, 'vehicles', VEHICLE), 'approved')
+    await assert.rejects(db.query(`UPDATE vehicles SET plate_number = 'ZZZ 999' WHERE id = $1`, [VEHICLE]), /CR and latest OR/)
+    await db.query(`UPDATE vehicles SET plate_number = 'ZZZ 999', cr_url = $2, or_url = $3 WHERE id = $1`, [VEHICLE, fresh.cr, fresh.or])
+  })
+  assert.equal(await status(db, 'vehicles', VEHICLE), 'pending_approval')
+  // Nobody else can open an owner's papers; admins can
+  const sees = (uid) => as(db, uid, async () => (await db.query(`SELECT 1 FROM storage.objects WHERE bucket_id = 'vehicle-docs' AND name = $1`, [fresh.cr])).rows.length)
+  assert.deepEqual([await sees(U.admin), await sees(U.renter), await sees(U.owner)], [1, 0, 1])
+})
+
+// ── Email alerts (00018) ────────────────────────────────────
+
+test('every notification is queued for email; chats wait, and read, opted-out or stale alerts are skipped', async () => {
+  const db = await fixtureDb()
+  const outbox = async () =>
+    (await db.query(`SELECT n.title, o.user_id, o.status, o.last_error, o.send_after > now() + interval '10 minutes' AS delayed
+                       FROM email_outbox o JOIN notifications n ON n.id = o.notification_id ORDER BY n.title`)).rows
+  const alert = (uid, title, link = '/renter/bookings') =>
+    db.query('INSERT INTO notifications (user_id, title, body, link) VALUES ($1, $2, $3, $4) RETURNING id', [uid, title, 'Body', link])
+
+  await alert(U.renter, 'Booking accepted!')
+  await alert(U.owner, 'New booking request', '/owner/booking-requests')
+  const conv = (await db.query('INSERT INTO conversations (renter_id, owner_driver_id) VALUES ($1, $2) RETURNING id', [U.renter, U.owner])).rows[0].id
+  await as(db, U.renter, () => db.query('INSERT INTO messages (conversation_id, sender_id, body) VALUES ($1, $2, $3)', [conv, U.renter, 'Hi! Is it free?']))
+  assert.deepEqual((await outbox()).map((o) => [o.title, o.status, o.delayed]), [
+    ['Booking accepted!', 'pending', false],
+    ['New booking request', 'pending', false],
+    ['New message from renter', 'pending', true], // chats wait 15 minutes
+  ])
+
+  // Read in the app before it went out; the owner turned email alerts off
+  await db.query(`UPDATE notifications SET read = true WHERE title = 'Booking accepted!'`)
+  await as(db, U.owner, () => db.query('UPDATE profiles SET email_alerts = false WHERE id = $1', [U.owner]))
+  // No pg_net here, so nothing is sent; the rest is still sorted out
+  assert.equal((await db.query('SELECT send_pending_emails() AS n')).rows[0].n, 0)
+  assert.deepEqual((await outbox()).map((o) => [o.title, o.status, o.last_error]), [
+    ['Booking accepted!', 'skipped', 'Read in the app'],
+    ['New booking request', 'skipped', 'Email alerts turned off'],
+    ['New message from renter', 'pending', null], // not due yet
+  ])
+  // Never sent late: two days on, it's dropped
+  await alert(U.renter, 'Return day')
+  await db.query(`SELECT send_pending_emails(now() + interval '3 days')`)
+  assert.deepEqual((await outbox()).filter((o) => o.title === 'Return day').map((o) => o.last_error), ['Too old to send'])
+
+  // Users can't read the outbox or switch someone else's alerts; admins can read it
+  await as(db, U.renter, async () => {
+    assert.equal((await db.query('SELECT 1 FROM email_outbox')).rows.length, 0)
+    await db.query('UPDATE profiles SET email_alerts = true WHERE id = $1', [U.owner])
+    await assert.rejects(db.query('SELECT send_pending_emails()'), /permission denied/)
+  })
+  assert.equal((await db.query('SELECT email_alerts FROM profiles WHERE id = $1', [U.owner])).rows[0].email_alerts, false)
+  await as(db, U.admin, async () => assert.equal((await db.query('SELECT 1 FROM email_outbox')).rows.length, 4))
+})
+
+test('alert emails escape names, link into the app and say how to turn them off', async () => {
+  const db = await fixtureDb()
+  await db.query(`INSERT INTO app_settings (key, value) VALUES ('app_url', 'https://siqride.app/')`)
+  const n = (await db.query(`INSERT INTO notifications (user_id, title, body, link) VALUES ($1, $2, $3, $4) RETURNING id`,
+    [U.owner, 'New message from <b>Eve</b>', 'Tom & Jerry "said" hi', '/owner/messages/1'])).rows[0].id
+  const m = (await db.query('SELECT * FROM render_alert_email($1)', [n])).rows[0]
+  assert.equal(m.subject, 'New message from <b>Eve</b>') // plain text: no escaping needed
+  assert.match(m.html, /New message from &lt;b&gt;Eve&lt;\/b&gt;/)
+  assert.match(m.html, /Tom &amp; Jerry &quot;said&quot; hi/)
+  assert.match(m.html, /href="https:\/\/siqride\.app\/owner\/messages\/1"/)
+  assert.match(m.html, /href="https:\/\/siqride\.app\/owner\/profile"/)
+  assert.match(m.body_text, /Open SiqRide: https:\/\/siqride\.app\/owner\/messages\/1/)
+  // A link that leaves the app goes to the home page instead
+  const evil = (await db.query(`INSERT INTO notifications (user_id, title, body, link) VALUES ($1, 'x', 'y', '//evil.example') RETURNING id`, [U.renter])).rows[0].id
+  const e = (await db.query('SELECT html FROM render_alert_email($1)', [evil])).rows[0]
+  assert.match(e.html, /href="https:\/\/siqride\.app\/"/)
+  assert.match(e.html, /href="https:\/\/siqride\.app\/renter\/profile"/)
 })

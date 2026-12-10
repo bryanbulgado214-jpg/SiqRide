@@ -99,6 +99,19 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL("/renter", request.url));
   }
 
+  // Owners and drivers use the owner area once an admin approves their
+  // application (00016); until then they're sent to /apply.
+  if (pathname.startsWith("/owner") && (role === "owner" || role === "driver")) {
+    const { data: application } = await supabase
+      .from("owner_driver_applications")
+      .select("status")
+      .eq("applicant_id", user.id)
+      .maybeSingle();
+    if (application?.status !== "approved") {
+      return NextResponse.redirect(new URL("/apply", request.url));
+    }
+  }
+
   if (
     pathname.startsWith("/renter") &&
     role !== "renter" &&

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { TopBar, Card, Avatar, StatusBadge } from "@/components/ui";
 import { LogoutButton } from "@/components/logout-button";
+import { EmailAlertsToggle } from "@/components/email-alerts-toggle";
 import { useAuth } from "@/lib/auth/context";
 import { checkRenterVerified } from "@/lib/data/bookings";
 import { IconCalendar, IconDollar, IconMessage, IconBell, IconHelp, IconShield } from "@/components/icons";
@@ -67,6 +68,8 @@ export default function RenterProfilePage() {
             </Link>
           ))}
         </Card>
+
+        <EmailAlertsToggle />
 
         <LogoutButton />
       </div>

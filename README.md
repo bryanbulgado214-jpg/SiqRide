@@ -61,7 +61,30 @@ Without this, every renter's license waits for an admin. With it, the app checks
 
 If the secret is set but Claude can't be reached, licenses fall back to admin review, so nothing gets approved by mistake.
 
-### 5. Create test accounts
+### 5. Email alerts (optional)
+
+Every in-app alert (new booking request, accepted, declined, reminders, approvals) is also emailed. The database sends them itself every minute through [Resend](https://resend.com) (free plan: 3,000 emails a month, 100 a day), so it works whether or not the app is hosted yet. Without a key nothing is sent, and alerts older than two days are dropped rather than sent late. People can turn email alerts off in their profile.
+
+1. Create a Resend account and an API key with "Sending access".
+2. To send to anyone, verify a domain you own in Resend (Domains → Add domain, then add the DNS records it shows). Until then Resend only delivers to your own Resend account email, from `onboarding@resend.dev`.
+3. In the Supabase SQL editor, store the key in Vault (paste your key in place of `re_...`):
+
+   ```sql
+   SELECT vault.create_secret('re_...', 'resend_api_key');
+   ```
+
+4. Set the sender and the app's address used in email links:
+
+   ```sql
+   INSERT INTO app_settings (key, value) VALUES
+     ('email_from', 'SiqRide <alerts@your-domain.com>'),
+     ('app_url', 'https://your-app-address')
+   ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+   ```
+
+To see what went out: `SELECT o.status, o.last_error, o.created_at, n.title FROM email_outbox o JOIN notifications n ON n.id = o.notification_id ORDER BY o.created_at DESC LIMIT 20;` (`skipped` means it was read in the app first, the person turned emails off, or it was too old). To change the key later: `SELECT vault.update_secret((SELECT id FROM vault.secrets WHERE name = 'resend_api_key'), 're_...');`
+
+### 6. Create test accounts
 
 Sign up in the app at `/register`: one renter, one owner. Then make yourself an admin in the SQL editor:
 

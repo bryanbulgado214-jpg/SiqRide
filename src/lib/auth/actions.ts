@@ -98,7 +98,8 @@ export async function signupOwnerDriver(formData: FormData): Promise<AuthResult>
   const role = ownerRole === "driver" ? "driver" : "owner";
 
   // Profile is created by the on_auth_user_created trigger (see signupRenter).
-  // Owners/drivers still need an approved application before listing or driving.
+  // Account only: the owner then sends their ID and selfie at /apply, and needs
+  // an approved application before listing or driving.
   const { data: authData, error: authError } = await supabase.auth.signUp({
     email,
     password,
@@ -114,52 +115,7 @@ export async function signupOwnerDriver(formData: FormData): Promise<AuthResult>
     return { error: "Signup failed. Please try again." };
   }
 
-  return {};
-}
-
-export async function uploadOwnerDocs(
-  userId: string,
-  ownerRole: string,
-  idFile: File | null,
-  selfieFile: File | null
-): Promise<AuthResult> {
-  const supabase = await createClient();
-
-  let idUrl: string | null = null;
-  let selfieUrl: string | null = null;
-
-  if (idFile) {
-    const path = `${userId}/id-${Date.now()}.${idFile.name.split(".").pop()}`;
-    const { error } = await supabase.storage.from("ids").upload(path, idFile);
-    if (error) return { error: `ID upload failed: ${error.message}` };
-    idUrl = path;
-  }
-
-  if (selfieFile) {
-    const path = `${userId}/selfie-${Date.now()}.${selfieFile.name.split(".").pop()}`;
-    const { error } = await supabase.storage
-      .from("selfies")
-      .upload(path, selfieFile);
-    if (error) return { error: `Selfie upload failed: ${error.message}` };
-    selfieUrl = path;
-  }
-
-  const { error } = await supabase.from("owner_driver_applications").upsert(
-    {
-      applicant_id: userId,
-      owner_role: ownerRole,
-      id_url: idUrl,
-      selfie_url: selfieUrl,
-      status: "pending",
-    },
-    { onConflict: "applicant_id" }
-  );
-
-  if (error) {
-    return { error: error.message };
-  }
-
-  return {};
+  return { signedIn: !!authData.session };
 }
 
 export async function logout(): Promise<void> {

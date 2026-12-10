@@ -1,5 +1,6 @@
 "use server";
 
+import { z } from "zod";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import { notify } from "@/lib/notify";
 
@@ -64,6 +65,7 @@ export async function getOwnerDashboardStats(): Promise<OwnerStats> {
 
 export interface OwnerVehicle {
   id: string;
+  owner_id: string;
   type: string;
   make: string;
   model: string;
@@ -74,6 +76,12 @@ export interface OwnerVehicle {
   description: string | null;
   status: string;
   created_at: string;
+  /** Why an admin rejected it, if they did. */
+  admin_notes: string | null;
+  /** Paths to the vehicle's papers in the private vehicle-docs bucket (00017). */
+  cr_url: string | null;
+  or_url: string | null;
+  deed_url: string | null;
   photos: { id: string; photo_url: string; sort_order: number }[];
 }
 
@@ -126,74 +134,91 @@ export async function getOwnerVehicle(id: string): Promise<OwnerVehicle | null> 
   return data as unknown as OwnerVehicle;
 }
 
-export async function createVehicle(formData: FormData) {
-  if (!isSupabaseConfigured()) return { error: "Supabase not configured" };
-  const supabase = await createClient();
+const vehicleSchema = z.object({
+  type: z.enum(["scooter", "motorcycle", "car"]),
+  make: z.string().trim().min(1, "Enter the make").max(40),
+  model: z.string().trim().min(1, "Enter the model").max(60),
+  year: z.coerce.number().int().min(1990, "Check the year").max(new Date().getFullYear() + 1, "Check the year"),
+  plateNumber: z.string().trim().min(2, "Enter the plate number").max(20),
+  dailyRate: z.coerce.number().positive("Enter the daily rate").max(100000),
+  location: z.string().trim().min(2, "Enter where the vehicle is").max(100),
+  description: z.string().trim().max(1000).optional(),
+});
 
+export interface NewVehicleInput {
+  type: string;
+  make: string;
+  model: string;
+  year: number | string;
+  plateNumber: string;
+  dailyRate: number | string;
+  location: string;
+  description?: string;
+  /** Paths uploaded from the browser (uploadPrivatePhoto) */
+  photoPaths: string[];
+  crPath: string;
+  orPath: string;
+  deedPath: string | null;
+}
+
+/** Turns database errors about listings into something an owner can act on. */
+function listingError(message: string) {
+  if (/already listed/.test(message) || /CR and latest OR|deed of sale|awaiting admin approval/.test(message)) {
+    return message;
+  }
+  return "Couldn't save the listing. Please try again.";
+}
+
+/**
+ * A new listing, sent for review. Every vehicle in a fleet is checked on its
+ * own: the database requires photos of its CR and OR (00017).
+ */
+export async function createVehicle(input: NewVehicleInput): Promise<{ vehicleId?: string; error?: string }> {
+  if (!isSupabaseConfigured()) return { error: "Supabase not configured" };
+  const parsed = vehicleSchema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+  const v = parsed.data;
+
+  const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return { error: "Not authenticated" };
+  if (!user) return { error: "Please log in again" };
 
-  const type = formData.get("type") as string;
-  const make = formData.get("make") as string;
-  const model = formData.get("model") as string;
-  const year = Number(formData.get("year"));
-  const plateNumber = formData.get("plate_number") as string;
-  const dailyRate = Number(formData.get("daily_rate"));
-  const location = formData.get("location") as string;
-  const description = (formData.get("description") as string) || null;
-
-  if (!type || !make || !model || !year || !plateNumber || !dailyRate || !location) {
-    return { error: "All required fields must be filled." };
-  }
+  const own = (path: string | null | undefined) => !!path && path.startsWith(`${user.id}/`);
+  if (!input.photoPaths.length || !input.photoPaths.every(own)) return { error: "Add at least one photo of the vehicle" };
+  if (!own(input.crPath) || !own(input.orPath)) return { error: "Add photos of the vehicle's CR and latest OR" };
+  if (input.deedPath && !own(input.deedPath)) return { error: "Upload the deed of sale again" };
 
   const { data: vehicle, error } = await supabase
     .from("vehicles")
     .insert({
       owner_id: user.id,
-      type,
-      make,
-      model,
-      year,
-      plate_number: plateNumber,
-      daily_rate: dailyRate,
-      location,
-      description,
+      type: v.type,
+      make: v.make,
+      model: v.model,
+      year: v.year,
+      plate_number: v.plateNumber,
+      daily_rate: v.dailyRate,
+      location: v.location,
+      description: v.description || null,
+      cr_url: input.crPath,
+      or_url: input.orPath,
+      deed_url: input.deedPath,
       status: "pending_approval",
     })
     .select("id")
     .single();
+  if (error || !vehicle) return { error: listingError(error?.message ?? "") };
 
-  if (error) return { error: error.message };
+  const photos = input.photoPaths.map((path, i) => ({
+    vehicle_id: vehicle.id,
+    photo_url: supabase.storage.from("vehicle-photos").getPublicUrl(path).data.publicUrl,
+    sort_order: i,
+  }));
+  await supabase.from("vehicle_photos").insert(photos);
 
-  // Upload photos
-  const photos = formData.getAll("photos") as File[];
-  for (let i = 0; i < photos.length; i++) {
-    const file = photos[i];
-    if (!file || !file.size) continue;
-
-    const ext = file.name.split(".").pop();
-    const path = `${user.id}/${vehicle!.id}/${i}.${ext}`;
-
-    const { error: uploadErr } = await supabase.storage
-      .from("vehicle-photos")
-      .upload(path, file);
-
-    if (!uploadErr) {
-      const {
-        data: { publicUrl },
-      } = supabase.storage.from("vehicle-photos").getPublicUrl(path);
-
-      await supabase.from("vehicle_photos").insert({
-        vehicle_id: vehicle!.id,
-        photo_url: publicUrl,
-        sort_order: i,
-      });
-    }
-  }
-
-  return { vehicleId: vehicle!.id };
+  return { vehicleId: vehicle.id };
 }
 
 export async function updateVehicle(vehicleId: string, formData: FormData) {
@@ -230,12 +255,28 @@ export async function updateVehicle(vehicleId: string, formData: FormData) {
   const plateNumber = formData.get("plate_number");
   if (plateNumber) updates.plate_number = plateNumber;
 
+  // New papers (uploaded from the browser). Changing the plate or papers of a
+  // listed vehicle sends it back for review (00017).
+  for (const [field, column] of [
+    ["cr_path", "cr_url"],
+    ["or_path", "or_url"],
+    ["deed_path", "deed_url"],
+  ] as const) {
+    const path = formData.get(field);
+    if (typeof path === "string" && path) {
+      if (!path.startsWith(`${user.id}/`)) return { error: "Upload the papers again" };
+      updates[column] = path;
+    }
+  }
+  // Fixed after a rejection (or a draft): send it for review
+  if (formData.get("resubmit") === "1") updates.status = "pending_approval";
+
   const { error } = await supabase
     .from("vehicles")
     .update(updates)
     .eq("id", vehicleId);
 
-  if (error) return { error: error.message };
+  if (error) return { error: listingError(error.message) };
   return {};
 }
 

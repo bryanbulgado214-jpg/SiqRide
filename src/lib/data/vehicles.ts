@@ -24,7 +24,13 @@ export interface VehicleWithOwner {
   status: string;
   owner_id: string;
   created_at: string;
-  owner: { full_name: string; avatar_url: string | null } | null;
+  owner: {
+    full_name: string;
+    avatar_url: string | null;
+    /** Set for approved rental businesses (00017) */
+    business_name: string | null;
+    listed_vehicles: number;
+  } | null;
   photos: { photo_url: string; sort_order: number }[];
   avg_vehicle_rating: number | null;
   review_count: number;
@@ -41,7 +47,7 @@ export async function searchVehicles(
     .select(
       `
       *,
-      owner:public_profiles!vehicles_owner_id_fkey(full_name, avatar_url),
+      owner:public_profiles!vehicles_owner_id_fkey(full_name, avatar_url, business_name, listed_vehicles),
       photos:vehicle_photos(photo_url, sort_order)
     `
     )
@@ -103,7 +109,7 @@ export async function getVehicle(
     .select(
       `
       *,
-      owner:public_profiles!vehicles_owner_id_fkey(full_name, avatar_url),
+      owner:public_profiles!vehicles_owner_id_fkey(full_name, avatar_url, business_name, listed_vehicles),
       photos:vehicle_photos(photo_url, sort_order)
     `
     )
