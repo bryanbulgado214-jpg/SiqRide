@@ -280,6 +280,8 @@ export interface OwnerBooking {
   pickup_date: string;
   return_date: string;
   pickup_location: string | null;
+  pickup_lat: number | null;
+  pickup_lng: number | null;
   duration_days: number;
   daily_rate: number;
   total_amount: number;

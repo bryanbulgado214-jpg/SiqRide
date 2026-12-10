@@ -8,6 +8,8 @@ import { createBooking, computeBookingTotal } from "@/lib/data/bookings";
 import { getVehicle } from "@/lib/data/vehicles";
 import { getUnavailableDates, type DateRange } from "@/lib/data/availability";
 import { dateRange } from "@/lib/format-dates";
+import { PickupPointField } from "@/components/map/pickup-point-field";
+import type { LatLng } from "@/lib/siquijor";
 
 // useSearchParams() needs a Suspense boundary so the page can be prerendered
 // (see node_modules/next/dist/docs/01-app/03-api-reference/04-functions/use-search-params.md).
@@ -41,6 +43,7 @@ function NewBookingForm() {
   const [pickupDate, setPickupDate] = useState(initialPickup);
   const [returnDate, setReturnDate] = useState(initialReturn);
   const [pickupLocation, setPickupLocation] = useState("");
+  const [pickupPoint, setPickupPoint] = useState<LatLng | null>(null);
   const [summary, setSummary] = useState<{
     dailyRate: number;
     durationDays: number;
@@ -81,6 +84,10 @@ function NewBookingForm() {
     formData.set("pickup_date", pickupDate);
     formData.set("return_date", returnDate);
     formData.set("pickup_location", pickupLocation);
+    if (pickupPoint) {
+      formData.set("pickup_lat", String(pickupPoint.lat));
+      formData.set("pickup_lng", String(pickupPoint.lng));
+    }
 
     const result = await createBooking(formData);
 
@@ -142,11 +149,13 @@ function NewBookingForm() {
             onChange={(e) => setReturnDate(e.target.value)}
             required
           />
+          <PickupPointField value={pickupPoint} onChange={setPickupPoint} />
           <Input
-            label="Pick-up Location"
-            placeholder="Where should we meet?"
+            label={pickupPoint ? "Landmark or directions (optional)" : "Pick-up location"}
+            placeholder={pickupPoint ? "e.g. Resort lobby, blue gate next to the sari-sari store" : "Where should we meet? e.g. Siquijor pier"}
             value={pickupLocation}
             onChange={(e) => setPickupLocation(e.target.value)}
+            maxLength={200}
           />
 
           {unavailable.length > 0 && (

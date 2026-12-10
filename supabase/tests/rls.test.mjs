@@ -1109,3 +1109,22 @@ test('reminders: return day, then “mark completed” and “when did you retur
   assert.equal(await status(db, 'bookings', req.id), 'expired')
   assert.deepEqual((await notificationsFor(db, U.stranger)).at(-1), { title: 'Request expired', link: `/renter/bookings/${req.id}` })
 })
+
+// ── Pickup pin (00015) ──────────────────────────────────────
+
+test('a booking can carry a pinned pickup point on Siquijor, fixed once the request is sent', async () => {
+  const db = await fixtureDb()
+  const PORT = { pickup_lat: 9.2134, pickup_lng: 123.5149 } // Siquijor town pier
+  const b = await as(db, U.renter, () => insertBooking(db, U.renter, PORT))
+  assert.deepEqual([b.pickup_lat, b.pickup_lng], [PORT.pickup_lat, PORT.pickup_lng])
+
+  await as(db, U.renter, async () => {
+    await assert.rejects(insertBooking(db, U.renter, { pickup_date: isoDate(10), return_date: isoDate(11), pickup_lat: 9.2 }), /chk_pickup_point/)
+    // Dumaguete, on the mainland
+    await assert.rejects(insertBooking(db, U.renter, { pickup_date: isoDate(10), return_date: isoDate(11), pickup_lat: 9.3068, pickup_lng: 123.3054 }), /chk_pickup_point/)
+    await assert.rejects(db.query('UPDATE bookings SET pickup_lat = 9.1, pickup_lng = 123.6 WHERE id = $1', [b.id]), /can't be changed after booking/)
+  })
+  // The owner sees it; a stranger doesn't
+  await as(db, U.owner, async () => assert.equal((await db.query('SELECT pickup_lat FROM bookings WHERE id = $1', [b.id])).rows[0].pickup_lat, PORT.pickup_lat))
+  await as(db, U.stranger, async () => assert.equal((await db.query('SELECT pickup_lat FROM bookings WHERE id = $1', [b.id])).rows.length, 0))
+})

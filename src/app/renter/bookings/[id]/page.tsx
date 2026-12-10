@@ -8,6 +8,7 @@ import { getPayAtPickup } from "@/lib/data/pickup";
 import { BookingCountdown } from "./countdown-section";
 import { CancelButton } from "./cancel-button";
 import { PickupConfirm, ReturnConfirm } from "./pickup-actions";
+import { PickupPointView } from "@/components/map/pickup-point-view";
 import { manilaToday } from "@/lib/format-dates";
 
 
@@ -125,6 +126,13 @@ export default async function BookingDetailPage({ params }: Props) {
           </Card>
         )}
 
+        {booking.pickup_lat != null && booking.pickup_lng != null && (
+          <Card>
+            <h4 className="text-sm font-semibold text-ink mb-2">Pickup point</h4>
+            <PickupPointView point={{ lat: booking.pickup_lat, lng: booking.pickup_lng }} note={booking.pickup_location} />
+          </Card>
+        )}
+
         {askPickup && <PickupConfirm bookingId={id} />}
         {askReturn && (
           <ReturnConfirm bookingId={id} returnDate={booking.return_date} pickupDate={booking.pickup_date} today={today} />
@@ -197,7 +205,7 @@ export default async function BookingDetailPage({ params }: Props) {
                 })}
               </span>
             </div>
-            {booking.pickup_location && (
+            {booking.pickup_location && booking.pickup_lat == null && (
               <div className="flex justify-between">
                 <span className="text-muted">Pick-up location</span>
                 <span className="text-ink">{booking.pickup_location}</span>
