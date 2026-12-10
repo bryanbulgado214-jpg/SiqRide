@@ -37,12 +37,14 @@ export function Badge({ tone, children, className = "" }: BadgeProps) {
 
 interface StatusBadgeProps {
   status: string;
+  /** Overrides the shared label (e.g. tuktuk rides vs. scooter bookings). */
+  label?: string;
   className?: string;
 }
 
-export function StatusBadge({ status, className }: StatusBadgeProps) {
+export function StatusBadge({ status, label: labelOverride, className }: StatusBadgeProps) {
   const tone = STATUS_TONE_MAP[status] ?? "gray";
-  const label = STATUS_LABEL_MAP[status] ?? status.replace(/_/g, " ");
+  const label = labelOverride ?? STATUS_LABEL_MAP[status] ?? status.replace(/_/g, " ");
   return (
     <Badge tone={tone} className={className}>
       {label}

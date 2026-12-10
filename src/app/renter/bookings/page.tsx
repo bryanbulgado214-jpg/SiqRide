@@ -87,8 +87,13 @@ export default function RenterBookingsPage() {
         {activeTab === "Tuktuk" ? (
           <EmptyState
             icon={<IconCalendar size={40} />}
-            title="No tuktuk rides yet"
-            description="Your tuktuk ride requests will appear here."
+            title="Tuktuk rides"
+            description="Your ride requests, fares and drivers are on the Tuktuk page."
+            action={
+              <Link href="/renter/tuktuk" className="text-sm font-semibold text-teal">
+                See my tuktuk rides
+              </Link>
+            }
           />
         ) : loading ? (
           <>

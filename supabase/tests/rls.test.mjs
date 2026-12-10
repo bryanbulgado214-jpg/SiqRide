@@ -1336,6 +1336,82 @@ test('every notification is queued for email; chats wait, and read, opted-out or
   await as(db, U.admin, async () => assert.equal((await db.query('SELECT 1 FROM email_outbox')).rows.length, 4))
 })
 
+// ── Tuktuk rides, paid to the driver (00020) ────────────────
+
+/** A ride request from the renter, as /renter/tuktuk sends it. */
+function bookRide(db, uid, days = 0) {
+  return as(db, uid, async () => (await db.query(
+    `INSERT INTO tuktuk_ride_requests (renter_id, pickup_location, dropoff_location, ride_date, ride_time, passengers)
+     VALUES ($1, 'Siquijor pier', 'Salagdoong Beach', $2, '14:30', 2) RETURNING *`, [uid, isoDate(days)])).rows[0])
+}
+const acceptRide = (db, rideId, fare = 250) =>
+  as(db, U.driver, () => db.query(`UPDATE tuktuk_ride_requests SET driver_id = $2, total_amount = $3, status = 'accepted_awaiting_payment' WHERE id = $1`, [rideId, U.driver, fare]))
+
+test('tuktuk drivers hear about new rides, record the fare at the end, and the ride is done', async () => {
+  const db = await fixtureDb()
+  const ride = await bookRide(db, U.renter)
+  // Approved drivers only (not scooter-only owners or unapproved applicants)
+  assert.deepEqual((await notificationsFor(db, U.driver)).map((n) => n.title), ['New tuktuk request'])
+  assert.deepEqual(await notificationsFor(db, U.owner), [])
+  assert.deepEqual(await notificationsFor(db, U.pendingOwner), [])
+
+  await acceptRide(db, ride.id)
+  const row = async () => (await db.query('SELECT * FROM tuktuk_ride_requests WHERE id = $1', [ride.id])).rows[0]
+  assert.ok((await row()).accepted_at)
+
+  // The passenger sees how to pay; a stranger sees nothing
+  const details = (uid) => as(db, uid, async () => (await db.query('SELECT * FROM get_ride_payment_details($1)', [ride.id])).rows)
+  assert.equal((await details(U.renter))[0].accepts_cash, true)
+  assert.deepEqual(await details(U.stranger), [])
+
+  // Only the driver records the payment; the passenger can't mark it done or stamp columns
+  await as(db, U.renter, async () => {
+    await assert.rejects(db.query(`SELECT record_ride_payment($1, 'cash')`, [ride.id]), /Ride not found/)
+    await db.query(`UPDATE tuktuk_ride_requests SET completed_at = now() WHERE id = $1`, [ride.id])
+  })
+  assert.equal((await row()).completed_at, null)
+  await as(db, U.driver, async () => {
+    await assert.rejects(db.query(`SELECT record_ride_payment($1, 'card')`, [ride.id]), /cash, GCash or Maya/)
+    await db.query(`SELECT record_ride_payment($1, 'gcash', '1234 5678 90')`, [ride.id])
+  })
+  assert.deepEqual([(await row()).status, !!(await row()).completed_at], ['completed', true])
+  const pay = (await db.query('SELECT amount, method, status, reference_number, payer_id FROM payments WHERE tuktuk_request_id = $1', [ride.id])).rows[0]
+  assert.deepEqual({ ...pay, amount: Number(pay.amount) }, { amount: 250, method: 'gcash', status: 'paid', reference_number: '1234567890', payer_id: U.renter })
+  assert.deepEqual((await notificationsFor(db, U.renter)).at(-1), { title: 'Thanks for riding!', link: '/renter/tuktuk' })
+  await as(db, U.driver, () => assert.rejects(db.query(`SELECT record_ride_payment($1, 'cash')`, [ride.id]), /isn't waiting for payment/))
+})
+
+test('rides are paid on the day, either side can call them off, and unanswered requests expire', async () => {
+  const db = await fixtureDb()
+  const later = await bookRide(db, U.renter, 3)
+  await acceptRide(db, later.id)
+  await as(db, U.driver, async () => {
+    await assert.rejects(db.query(`SELECT record_ride_payment($1, 'cash')`, [later.id]), /on the day of the ride/)
+    // The driver has to say why
+    await assert.rejects(db.query(`SELECT cancel_ride($1, '')`, [later.id]), /why you're cancelling/)
+    await db.query(`SELECT cancel_ride($1, 'Tuktuk broke down')`, [later.id])
+  })
+  const cancelled = (await db.query('SELECT status, cancelled_by, cancel_reason FROM tuktuk_ride_requests WHERE id = $1', [later.id])).rows[0]
+  assert.deepEqual(cancelled, { status: 'cancelled', cancelled_by: 'driver', cancel_reason: 'Tuktuk broke down' })
+  assert.match((await db.query(`SELECT body FROM notifications WHERE user_id = $1 AND title = 'Your driver cancelled'`, [U.renter])).rows[0].body, /Tuktuk broke down/)
+
+  // The passenger cancels an accepted ride: the driver is told
+  const second = await bookRide(db, U.renter, 1)
+  await acceptRide(db, second.id)
+  await as(db, U.renter, () => db.query(`SELECT cancel_ride($1, 'Plans changed')`, [second.id]))
+  assert.equal((await db.query(`SELECT cancelled_by FROM tuktuk_ride_requests WHERE id = $1`, [second.id])).rows[0].cancelled_by, 'renter')
+  assert.equal((await notificationsFor(db, U.driver)).at(-1).title, 'Ride cancelled')
+  // A stranger can't cancel someone's ride
+  const third = await bookRide(db, U.renter, 1)
+  await as(db, U.stranger, () => assert.rejects(db.query(`SELECT cancel_ride($1, 'nope')`, [third.id]), /Ride not found/))
+
+  // Nobody answered in an hour
+  assert.equal((await db.query('SELECT expire_tuktuk_requests() AS n')).rows[0].n, 0)
+  assert.equal((await db.query(`SELECT expire_tuktuk_requests(now() + interval '61 minutes') AS n`)).rows[0].n, 1)
+  assert.equal(await status(db, 'tuktuk_ride_requests', third.id), 'expired')
+  assert.equal((await notificationsFor(db, U.renter)).at(-1).title, 'No driver this time')
+})
+
 // ── Search by dates (00019) ─────────────────────────────────
 
 test('search hides vehicles booked or blocked for the dates, for guests too', async () => {

@@ -2,6 +2,9 @@
 
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import { notify } from "@/lib/notify";
+import { manilaToday } from "@/lib/format-dates";
+
+type Person = { full_name: string; avatar_url: string | null; phone: string | null };
 
 export interface TuktukRequest {
   id: string;
@@ -15,46 +18,68 @@ export interface TuktukRequest {
   total_amount: number | null;
   status: string;
   decline_reason: string | null;
+  cancel_reason: string | null;
+  cancelled_by: "renter" | "driver" | null;
   request_expires_at: string;
   created_at: string;
-  renter: { full_name: string; avatar_url: string | null } | null;
-  driver: { full_name: string; avatar_url: string | null } | null;
+  renter: Person | null;
+  driver: Person | null;
 }
 
-// ── Renter Actions ───────────────────────────────────────────
+export interface RidePaymentDetails {
+  accepts_cash: boolean;
+  gcash_number: string | null;
+  gcash_name: string | null;
+  maya_number: string | null;
+  maya_name: string | null;
+}
 
-export async function createTuktukRequest(formData: FormData) {
-  if (!isSupabaseConfigured()) return { error: "Supabase not configured" };
+const RIDE_SELECT = `
+  *,
+  renter:profiles!tuktuk_ride_requests_renter_id_fkey(full_name, avatar_url, phone),
+  driver:profiles!tuktuk_ride_requests_driver_id_fkey(full_name, avatar_url, phone)
+`;
+
+async function session() {
+  if (!isSupabaseConfigured()) return null;
   const supabase = await createClient();
-
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return { error: "Not authenticated" };
+  return user ? { supabase, user } : null;
+}
 
-  const pickupLocation = formData.get("pickup_location") as string;
-  const dropoffLocation = formData.get("dropoff_location") as string;
-  const rideDate = formData.get("ride_date") as string;
-  const rideTime = formData.get("ride_time") as string;
+// ── Passenger ────────────────────────────────────────────────
+
+export async function createTuktukRequest(formData: FormData) {
+  const s = await session();
+  if (!s) return { error: "Please log in first." };
+
+  const pickupLocation = String(formData.get("pickup_location") ?? "").trim();
+  const dropoffLocation = String(formData.get("dropoff_location") ?? "").trim();
+  const rideDate = String(formData.get("ride_date") ?? "");
+  const rideTime = String(formData.get("ride_time") ?? "");
   const passengers = Number(formData.get("passengers") || 1);
 
   if (!pickupLocation || !dropoffLocation || !rideDate || !rideTime) {
-    return { error: "All fields are required." };
+    return { error: "Fill in where, where to, the date and the time." };
+  }
+  if (rideDate < manilaToday()) return { error: "Pick today or a later date." };
+  if (!Number.isInteger(passengers) || passengers < 1 || passengers > 6) {
+    return { error: "A tuktuk takes 1 to 6 passengers." };
   }
 
-  const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
-
-  const { data, error } = await supabase
+  // The database sets the status, driver, fare and the one-hour expiry.
+  const { data, error } = await s.supabase
     .from("tuktuk_ride_requests")
     .insert({
-      renter_id: user.id,
-      pickup_location: pickupLocation,
-      dropoff_location: dropoffLocation,
+      renter_id: s.user.id,
+      pickup_location: pickupLocation.slice(0, 200),
+      dropoff_location: dropoffLocation.slice(0, 200),
       ride_date: rideDate,
       ride_time: rideTime,
       passengers,
-      status: "pending_driver_response",
-      request_expires_at: expiresAt,
+      request_expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
     })
     .select("id")
     .single();
@@ -64,218 +89,154 @@ export async function createTuktukRequest(formData: FormData) {
 }
 
 export async function getRenterTuktukRequests(): Promise<TuktukRequest[]> {
-  if (!isSupabaseConfigured()) return [];
-  const supabase = await createClient();
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return [];
-
-  const { data, error } = await supabase
+  const s = await session();
+  if (!s) return [];
+  const { data, error } = await s.supabase
     .from("tuktuk_ride_requests")
-    .select(
-      `
-      *,
-      renter:profiles!tuktuk_ride_requests_renter_id_fkey(full_name, avatar_url),
-      driver:profiles!tuktuk_ride_requests_driver_id_fkey(full_name, avatar_url)
-    `
-    )
-    .eq("renter_id", user.id)
+    .select(RIDE_SELECT)
+    .eq("renter_id", s.user.id)
     .order("created_at", { ascending: false });
-
   if (error || !data) return [];
   return data as unknown as TuktukRequest[];
 }
 
-export async function cancelTuktukRequest(requestId: string) {
-  if (!isSupabaseConfigured()) return { error: "Supabase not configured" };
-  const supabase = await createClient();
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: "Not authenticated" };
-
-  const { data: req } = await supabase
-    .from("tuktuk_ride_requests")
-    .select("id, status, renter_id")
-    .eq("id", requestId)
-    .single();
-
-  if (!req) return { error: "Request not found." };
-  if (req.renter_id !== user.id) return { error: "Not your request." };
-
-  if (
-    req.status !== "pending_driver_response" &&
-    req.status !== "accepted_awaiting_payment"
-  ) {
-    return { error: "This request can no longer be cancelled." };
-  }
-
-  const { error } = await supabase
-    .from("tuktuk_ride_requests")
-    .update({ status: "cancelled" })
-    .eq("id", requestId);
-
+/** Passenger (any time before the ride is done) or driver (once accepted, with a reason). */
+export async function cancelTuktukRequest(requestId: string, reason?: string) {
+  const s = await session();
+  if (!s) return { error: "Please log in first." };
+  const { error } = await s.supabase.rpc("cancel_ride", {
+    p_ride: requestId,
+    p_reason: reason?.trim() || null,
+  });
   if (error) return { error: error.message };
   return {};
 }
 
-// ── Driver Actions ───────────────────────────────────────────
+/** How the driver takes payment, once the ride is accepted. */
+export async function getRidePaymentDetails(requestId: string): Promise<RidePaymentDetails | null> {
+  const s = await session();
+  if (!s) return null;
+  const { data } = await s.supabase.rpc("get_ride_payment_details", { p_ride: requestId });
+  return (data as RidePaymentDetails[] | null)?.[0] ?? null;
+}
 
-export async function getDriverTuktukRequests(): Promise<TuktukRequest[]> {
-  if (!isSupabaseConfigured()) return [];
-  const supabase = await createClient();
+// ── Driver ───────────────────────────────────────────────────
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return [];
+/** Open requests any approved driver can take, and the rides this driver has accepted. */
+export async function getDriverTuktukRequests(): Promise<{
+  open: TuktukRequest[];
+  mine: TuktukRequest[];
+}> {
+  const s = await session();
+  if (!s) return { open: [], mine: [] };
 
-  const { data, error } = await supabase
-    .from("tuktuk_ride_requests")
-    .select(
-      `
-      *,
-      renter:profiles!tuktuk_ride_requests_renter_id_fkey(full_name, avatar_url),
-      driver:profiles!tuktuk_ride_requests_driver_id_fkey(full_name, avatar_url)
-    `
-    )
-    .or(`driver_id.is.null,driver_id.eq.${user.id}`)
-    .eq("status", "pending_driver_response")
-    .order("created_at", { ascending: false });
+  const [open, mine] = await Promise.all([
+    s.supabase
+      .from("tuktuk_ride_requests")
+      .select(RIDE_SELECT)
+      .is("driver_id", null)
+      .eq("status", "pending_driver_response")
+      .gt("request_expires_at", new Date().toISOString())
+      .order("created_at", { ascending: false }),
+    s.supabase
+      .from("tuktuk_ride_requests")
+      .select(RIDE_SELECT)
+      .eq("driver_id", s.user.id)
+      .in("status", ["accepted_awaiting_payment", "completed", "cancelled"])
+      .order("ride_date", { ascending: false })
+      .order("ride_time", { ascending: false })
+      .limit(30),
+  ]);
 
-  if (error || !data) return [];
-  return data as unknown as TuktukRequest[];
+  return {
+    open: (open.data ?? []) as unknown as TuktukRequest[],
+    mine: (mine.data ?? []) as unknown as TuktukRequest[],
+  };
 }
 
 export async function acceptTuktukRequest(requestId: string, fare: number) {
-  if (!isSupabaseConfigured()) return { error: "Supabase not configured" };
-  const supabase = await createClient();
+  const s = await session();
+  if (!s) return { error: "Please log in first." };
+  if (!Number.isFinite(fare) || fare <= 0 || fare > 100000) {
+    return { error: "Enter the fare in pesos." };
+  }
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: "Not authenticated" };
-
-  const { data: req } = await supabase
+  const { data: req } = await s.supabase
     .from("tuktuk_ride_requests")
-    .select("id, status, renter_id, request_expires_at")
+    .select("id, status, renter_id, request_expires_at, ride_date, ride_time")
     .eq("id", requestId)
     .single();
 
-  if (!req) return { error: "Request not found." };
-  if (req.status !== "pending_driver_response") {
+  if (!req || req.status !== "pending_driver_response") {
     return { error: "This request is no longer available." };
   }
-
-  if (new Date(req.request_expires_at) < new Date()) {
-    await supabase
-      .from("tuktuk_ride_requests")
-      .update({ status: "expired" })
-      .eq("id", requestId);
+  if (new Date(req.request_expires_at) <= new Date()) {
+    await s.supabase.from("tuktuk_ride_requests").update({ status: "expired" }).eq("id", requestId);
     return { error: "This request has expired." };
   }
 
-  const { error } = await supabase
+  const { error } = await s.supabase
     .from("tuktuk_ride_requests")
     .update({
-      driver_id: user.id,
-      total_amount: fare,
+      driver_id: s.user.id,
+      total_amount: Math.round(fare * 100) / 100,
       status: "accepted_awaiting_payment",
     })
     .eq("id", requestId);
-
   if (error) return { error: error.message };
 
-  await notify(supabase, {
+  await notify(s.supabase, {
     user_id: req.renter_id,
-    title: "Tuktuk ride accepted!",
-    body: `A driver accepted your ride request. Fare: ₱${fare}. Please proceed to payment.`,
+    title: "A driver accepted your tuktuk ride",
+    body: `Your fare is ₱${fare.toLocaleString("en-PH")}. Pay the driver at the end of the ride, in cash or by GCash or Maya.`,
     link: "/renter/tuktuk",
   });
-
   return {};
 }
 
 export async function declineTuktukRequest(requestId: string, reason: string) {
-  if (!isSupabaseConfigured()) return { error: "Supabase not configured" };
-  const supabase = await createClient();
+  const s = await session();
+  if (!s) return { error: "Please log in first." };
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: "Not authenticated" };
-
-  const { data: req } = await supabase
+  const { data: req } = await s.supabase
     .from("tuktuk_ride_requests")
     .select("id, status, renter_id")
     .eq("id", requestId)
     .single();
-
-  if (!req) return { error: "Request not found." };
-  if (req.status !== "pending_driver_response") {
+  if (!req || req.status !== "pending_driver_response") {
     return { error: "This request is no longer available." };
   }
 
-  const { error } = await supabase
+  const { error } = await s.supabase
     .from("tuktuk_ride_requests")
-    .update({
-      driver_id: user.id,
-      status: "declined",
-      decline_reason: reason || null,
-    })
+    .update({ driver_id: s.user.id, status: "declined", decline_reason: reason.trim() || null })
     .eq("id", requestId);
-
   if (error) return { error: error.message };
 
-  await notify(supabase, {
+  await notify(s.supabase, {
     user_id: req.renter_id,
     title: "Tuktuk ride declined",
-    body: reason
-      ? `A driver declined your ride: ${reason}`
-      : "A driver declined your ride request.",
+    body: reason.trim()
+      ? `A driver declined your tuktuk ride: ${reason.trim()}. You can send the request again.`
+      : "A driver declined your tuktuk ride request. You can send the request again.",
     link: "/renter/tuktuk",
   });
-
   return {};
 }
 
-export async function completeTuktukRide(requestId: string) {
-  if (!isSupabaseConfigured()) return { error: "Supabase not configured" };
-  const supabase = await createClient();
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: "Not authenticated" };
-
-  const { data: req } = await supabase
-    .from("tuktuk_ride_requests")
-    .select("id, status, driver_id, renter_id")
-    .eq("id", requestId)
-    .single();
-
-  if (!req) return { error: "Request not found." };
-  if (req.driver_id !== user.id) return { error: "Not your ride." };
-  if (req.status !== "paid_confirmed") {
-    return { error: "Only paid rides can be marked completed." };
-  }
-
-  const { error } = await supabase
-    .from("tuktuk_ride_requests")
-    .update({ status: "completed" })
-    .eq("id", requestId);
-
-  if (error) return { error: error.message };
-
-  await notify(supabase, {
-    user_id: req.renter_id,
-    title: "Ride completed",
-    body: "Your tuktuk ride has been marked as completed.",
-    link: "/renter/tuktuk",
+/** The driver records the fare paid at the end of the ride; the ride is then done. */
+export async function recordRidePayment(
+  requestId: string,
+  method: "cash" | "gcash" | "maya",
+  reference?: string
+) {
+  const s = await session();
+  if (!s) return { error: "Please log in first." };
+  const { error } = await s.supabase.rpc("record_ride_payment", {
+    p_ride: requestId,
+    p_method: method,
+    p_reference: reference?.trim() || null,
   });
-
+  if (error) return { error: error.message };
   return {};
 }
