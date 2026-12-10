@@ -83,3 +83,29 @@ export async function markNotificationRead(notificationId: string) {
     .update({ read: true })
     .eq("id", notificationId);
 }
+
+// ── Email alerts (00018) ─────────────────────────────────────
+// Every notification is also emailed (from the database) unless the user
+// turns email alerts off.
+
+export async function getEmailAlerts(): Promise<{ on: boolean; email: string | null } | null> {
+  if (!isSupabaseConfigured()) return null;
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return null;
+  const { data } = await supabase.from("profiles").select("email_alerts").eq("id", user.id).single();
+  return { on: data?.email_alerts ?? true, email: user.email ?? null };
+}
+
+export async function setEmailAlerts(on: boolean): Promise<{ error?: string }> {
+  if (!isSupabaseConfigured()) return { error: "Supabase not configured" };
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "Please log in again" };
+  const { error } = await supabase.from("profiles").update({ email_alerts: on }).eq("id", user.id);
+  return error ? { error: "Couldn't save that. Please try again." } : {};
+}

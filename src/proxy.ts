@@ -2,8 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { isGuestBrowsable, safeNext } from "@/lib/safe-next";
 
-const PUBLIC_PATHS = ["/", "/login", "/register", "/forgot-password", "/help"];
-const PUBLIC_PREFIXES = ["/register/"];
+const PUBLIC_PATHS = ["/", "/login", "/register", "/forgot-password", "/reset-password", "/help", "/offline"];
+const PUBLIC_PREFIXES = ["/register/", "/auth/"];
 
 function isPublic(pathname: string) {
   if (PUBLIC_PATHS.includes(pathname)) return true;
@@ -99,6 +99,19 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL("/renter", request.url));
   }
 
+  // Owners and drivers use the owner area once an admin approves their
+  // application (00016); until then they're sent to /apply.
+  if (pathname.startsWith("/owner") && (role === "owner" || role === "driver")) {
+    const { data: application } = await supabase
+      .from("owner_driver_applications")
+      .select("status")
+      .eq("applicant_id", user.id)
+      .maybeSingle();
+    if (application?.status !== "approved") {
+      return NextResponse.redirect(new URL("/apply", request.url));
+    }
+  }
+
   if (
     pathname.startsWith("/renter") &&
     role !== "renter" &&
@@ -119,6 +132,7 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    // The app manifest, service worker and icons are public files: no session needed
+    "/((?!_next/static|_next/image|favicon.ico|icon.png|sw\\.js|manifest\\.webmanifest|icons/|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

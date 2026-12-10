@@ -1,6 +1,6 @@
 import { createClient } from "@/lib/supabase/client";
 
-const MAX_SIDE = 1600; // px: plenty to read a license, a fraction of a phone photo's size
+const MAX_SIDE = 1600; // px: plenty to read a license or a receipt, a fraction of a phone photo's size
 
 /**
  * Shrinks a phone photo to a JPEG of at most 1600px on its longest side.
@@ -25,13 +25,14 @@ async function shrink(file: File): Promise<Blob> {
 }
 
 /**
- * Uploads a verification photo from the browser straight to the user's own
- * folder in a private bucket (storage policies only allow `<user id>/...`).
+ * Uploads a photo (license, ID, selfie, vehicle papers or listing photo) from
+ * the browser straight to the user's own folder (storage policies only allow
+ * `<user id>/...`). All buckets are private except vehicle-photos.
  * Going direct avoids sending photos through a server action, which has a
  * small body size limit. Returns the stored path.
  */
-export async function uploadVerificationPhoto(
-  bucket: "licenses" | "selfies",
+export async function uploadPrivatePhoto(
+  bucket: "licenses" | "selfies" | "ids" | "payment-proofs" | "vehicle-docs" | "vehicle-photos",
   userId: string,
   name: string,
   file: File

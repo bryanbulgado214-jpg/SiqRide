@@ -9,14 +9,24 @@ import {
 } from "@/components/ui";
 import { IconPlus, IconCar } from "@/components/icons";
 import { getOwnerVehicles } from "@/lib/data/owner";
+import { vehiclePlace } from "@/lib/siquijor";
+import { getMyApplication } from "@/lib/data/owner-application";
 
 export default async function OwnerVehiclesPage() {
-  const vehicles = await getOwnerVehicles();
+  const [vehicles, me] = await Promise.all([getOwnerVehicles(), getMyApplication()]);
+  const business = me?.application?.account_type === "business" ? me.application.business_name : null;
+  const count = (...statuses: string[]) => vehicles.filter((v) => statuses.includes(v.status)).length;
+  const fleet = [
+    { label: "Live", value: count("approved") },
+    { label: "In review", value: count("pending_approval") },
+    { label: "To fix", value: count("rejected", "draft") },
+    { label: "Paused", value: count("inactive", "unavailable") },
+  ];
 
   return (
     <div className="max-w-[430px] mx-auto pb-24">
       <TopBar
-        title="My Vehicles"
+        title={business ? "My Fleet" : "My Vehicles"}
         action={
           <Link href="/owner/vehicles/new">
             <button className="p-1 text-teal">
@@ -26,6 +36,23 @@ export default async function OwnerVehiclesPage() {
         }
       />
       <div className="px-4 py-4 space-y-3">
+        {vehicles.length > 0 && (
+          <Card>
+            {business && <p className="text-sm font-semibold text-ink mb-2">{business}</p>}
+            <div className="grid grid-cols-4 text-center">
+              {fleet.map((f) => (
+                <div key={f.label}>
+                  <p className="text-lg font-bold text-ink">{f.value}</p>
+                  <p className="text-[11px] text-muted">{f.label}</p>
+                </div>
+              ))}
+            </div>
+            <p className="text-xs text-muted mt-3">
+              Each vehicle is checked on its own, with its CR and OR. Adding several of the same model? Use
+              &ldquo;Add another&rdquo; to copy the details.
+            </p>
+          </Card>
+        )}
         {vehicles.length === 0 ? (
           <EmptyState
             icon={<IconCar size={40} />}
@@ -52,20 +79,38 @@ export default async function OwnerVehiclesPage() {
                     <h3 className="font-semibold text-ink">
                       {v.make} {v.model}
                     </h3>
-                    <p className="text-xs text-muted mt-0.5">{v.location}</p>
+                    <p className="text-xs text-muted mt-0.5">{vehiclePlace(v)}</p>
                   </div>
                   <StatusBadge status={v.status} />
                 </div>
+                <p className="text-xs text-muted mt-1">Plate {v.plate_number}</p>
+                {v.status === "rejected" && v.admin_notes && (
+                  <p className="text-xs text-red-600 bg-red-50 rounded-lg px-3 py-2 mt-2">
+                    To fix: {v.admin_notes}
+                  </p>
+                )}
                 <div className="flex items-center justify-between mt-3">
                   <p className="text-teal font-bold">
                     ₱{v.daily_rate.toLocaleString()}
                     <span className="text-xs font-normal text-muted">/day</span>
                   </p>
-                  <Link href={`/owner/vehicles/${v.id}/edit`}>
-                    <Button variant="ghost" className="text-xs px-3 py-1.5">
-                      Edit
-                    </Button>
-                  </Link>
+                  <div className="flex gap-1">
+                    <Link href={`/owner/vehicles/new?copy=${v.id}`}>
+                      <Button variant="ghost" className="text-xs px-3 py-1.5">
+                        Add another
+                      </Button>
+                    </Link>
+                    <Link href={`/owner/vehicles/${v.id}/availability`}>
+                      <Button variant="ghost" className="text-xs px-3 py-1.5">
+                        Availability
+                      </Button>
+                    </Link>
+                    <Link href={`/owner/vehicles/${v.id}/edit`}>
+                      <Button variant="ghost" className="text-xs px-3 py-1.5">
+                        {v.status === "rejected" ? "Fix" : "Edit"}
+                      </Button>
+                    </Link>
+                  </div>
                 </div>
               </div>
             </Card>

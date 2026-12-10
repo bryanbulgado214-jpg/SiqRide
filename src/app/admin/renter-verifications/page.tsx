@@ -6,6 +6,7 @@ import {
   rejectRenterVerification,
 } from "@/lib/data/admin";
 import { AdminApproveReject } from "@/components/admin-action";
+import { DocPhoto } from "@/components/doc-photo";
 
 const dateFmt: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", year: "numeric" };
 
@@ -44,9 +45,9 @@ export default async function RenterVerificationsPage() {
 
               {/* Check the name and photo match the selfie, and the license is current. */}
               <div className="grid grid-cols-3 gap-2 mt-3">
-                <Photo label="License front" url={v.photos.front} />
-                <Photo label="License back" url={v.photos.back} />
-                <Photo label="Selfie" url={v.photos.selfie} />
+                <DocPhoto label="License front" url={v.photos.front} />
+                <DocPhoto label="License back" url={v.photos.back} />
+                <DocPhoto label="Selfie" url={v.photos.selfie} />
               </div>
 
               <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
@@ -78,24 +79,6 @@ export default async function RenterVerificationsPage() {
           ))
         )}
       </div>
-    </div>
-  );
-}
-
-function Photo({ label, url }: { label: string; url: string | null }) {
-  return (
-    <div className="space-y-1">
-      {url ? (
-        <a href={url} target="_blank" rel="noopener noreferrer" className="block">
-          {/* eslint-disable-next-line @next/next/no-img-element -- signed URL to a private bucket */}
-          <img src={url} alt={label} className="w-full h-20 object-cover rounded-lg border border-brown/10" />
-        </a>
-      ) : (
-        <div className="w-full h-20 rounded-lg bg-sand flex items-center justify-center text-[10px] text-muted">
-          Missing
-        </div>
-      )}
-      <p className="text-[10px] text-muted text-center">{label}</p>
     </div>
   );
 }

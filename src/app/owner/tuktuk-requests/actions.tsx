@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button, useToast } from "@/components/ui";
 import { acceptTuktukRequest, declineTuktukRequest } from "@/lib/data/tuktuk";

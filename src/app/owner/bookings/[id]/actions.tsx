@@ -87,7 +87,7 @@ export function OwnerBookingActions({ bookingId, status, licenseChecked = false 
           onClose={() => setAcceptOpen(false)}
           onConfirm={handleAccept}
           title="Accept Booking?"
-          description="The renter will be notified to proceed with payment."
+          description="The renter is told the booking is confirmed and pays you at pickup. The chat opens so you can arrange it."
           confirmLabel="Accept"
           loading={loading}
         />

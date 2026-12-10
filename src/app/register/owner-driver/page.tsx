@@ -1,85 +1,60 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useState } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Button, Input, Select, TopBar, UploadTile, TermsCheck } from "@/components/ui";
-import { useToast } from "@/components/ui";
+import { Button, Input, Select, TopBar, TermsCheck, useToast } from "@/components/ui";
+import { IconMessage } from "@/components/icons";
 import { signupOwnerDriver } from "@/lib/auth/actions";
-import { IconClock, IconX } from "@/components/icons";
 
-type Step = "form" | "pending" | "rejected";
-
+/**
+ * Account only. Owners and drivers then send their ID and selfie at /apply
+ * (photos upload from the browser, which needs a signed-in session).
+ */
 export default function RegisterOwnerDriverPage() {
-  const [step, setStep] = useState<Step>("form");
   const [agreed, setAgreed] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [rejectReason, setRejectReason] = useState("");
+  const [checkEmail, setCheckEmail] = useState(false);
   const { toast } = useToast();
-
-  const idRef = useRef<File | null>(null);
-  const selfieRef = useRef<File | null>(null);
+  const router = useRouter();
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setLoading(true);
     setError("");
 
-    const formData = new FormData(e.currentTarget);
-    const result = await signupOwnerDriver(formData);
-
+    const result = await signupOwnerDriver(new FormData(e.currentTarget));
     if (result.error) {
       setError(result.error);
       setLoading(false);
       return;
     }
-
-    toast("Application submitted!", "info");
-    setStep("pending");
-    setLoading(false);
+    // With email confirmation on there is no session until they confirm.
+    if (!result.signedIn) {
+      setCheckEmail(true);
+      setLoading(false);
+      return;
+    }
+    toast("Account created! Now send your ID.", "success");
+    router.replace("/apply");
+    router.refresh();
   }
 
-  if (step === "rejected") {
+  if (checkEmail) {
     return (
       <div className="min-h-dvh flex flex-col">
-        <TopBar title="Application Rejected" />
+        <TopBar title="Check your email" />
         <div className="flex-1 flex flex-col items-center justify-center px-6 text-center">
-          <div className="w-16 h-16 bg-red-50 rounded-full flex items-center justify-center mb-4">
-            <IconX size={32} className="text-red-500" />
+          <div className="w-16 h-16 bg-teal/10 rounded-full flex items-center justify-center mb-4">
+            <IconMessage size={32} className="text-teal" />
           </div>
-          <h2 className="text-lg font-bold text-ink mb-1">
-            Application Rejected
-          </h2>
-          {rejectReason && (
-            <div className="bg-red-50 border border-red-200 rounded-xl px-4 py-3 mt-3 max-w-xs">
-              <p className="text-sm text-red-600">{rejectReason}</p>
-            </div>
-          )}
-          <p className="text-sm text-muted max-w-xs mt-3">
-            Please review the feedback and resubmit your application.
-          </p>
-          <Button className="mt-6" onClick={() => setStep("form")}>
-            Resubmit Application
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-  if (step === "pending") {
-    return (
-      <div className="min-h-dvh flex flex-col">
-        <TopBar title="Approval Pending" />
-        <div className="flex-1 flex flex-col items-center justify-center px-6 text-center">
-          <div className="w-16 h-16 bg-amber-50 rounded-full flex items-center justify-center mb-4">
-            <IconClock size={32} className="text-amber-600" />
-          </div>
-          <h2 className="text-lg font-bold text-ink mb-1">Under Review</h2>
+          <h2 className="text-lg font-bold text-ink mb-1">Confirm your email</h2>
           <p className="text-sm text-muted max-w-xs">
-            Your application is being reviewed by our admin team. We&apos;ll
-            notify you once approved.
+            We sent you a link. Open it to activate your account, then log in to send your ID and finish your
+            application.
           </p>
-          <Link href="/login">
+          <Link href="/login?next=/apply">
             <Button variant="outline" className="mt-6">
               Go to Login
             </Button>
@@ -94,74 +69,45 @@ export default function RegisterOwnerDriverPage() {
       <TopBar title="Owner / Driver Registration" back />
       <div className="flex-1 px-6 py-6 max-w-[430px] mx-auto w-full">
         <form className="space-y-5" onSubmit={handleSubmit}>
-          <Input
-            label="Full Name"
-            name="full_name"
-            placeholder="Juan Dela Cruz"
-            required
-          />
-          <Input
-            label="Email"
-            name="email"
-            type="email"
-            placeholder="you@example.com"
-            required
-          />
-          <Input
-            label="Phone Number"
-            name="phone"
-            type="tel"
-            placeholder="+63 9XX XXX XXXX"
-            required
-          />
+          <Input label="Full Name" name="full_name" placeholder="Juan Dela Cruz" autoComplete="name" required />
+          <Input label="Email" name="email" type="email" placeholder="you@example.com" autoComplete="email" required />
+          <Input label="Phone Number" name="phone" type="tel" placeholder="09XX XXX XXXX" autoComplete="tel" required />
           <Input
             label="Password"
             name="password"
             type="password"
             placeholder="Create password (min. 6 characters)"
+            autoComplete="new-password"
             required
             minLength={6}
           />
-
-          <Select label="Role" name="owner_role">
-            <option value="owner">Vehicle Owner</option>
-            <option value="driver">Tuktuk Driver</option>
+          <Select label="I want to" name="owner_role">
+            <option value="owner">Rent out scooters</option>
+            <option value="driver">Drive a tuktuk</option>
             <option value="both">Both</option>
           </Select>
 
-          <div className="space-y-1.5">
-            <label className="block text-sm font-medium text-ink">
-              Valid ID
-            </label>
-            <UploadTile
-              label="Upload valid ID"
-              accept="image/*"
-              onFile={(f) => (idRef.current = f)}
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="block text-sm font-medium text-ink">
-              Selfie Verification
-            </label>
-            <UploadTile
-              label="Take a selfie"
-              accept="image/*"
-              onFile={(f) => (selfieRef.current = f)}
-            />
-          </div>
+          <p className="text-xs text-muted">
+            Next, you&apos;ll send a photo of a government ID and a selfie. Our team approves new owners and
+            drivers, usually within a day.
+          </p>
 
           {error && (
-            <div className="bg-red-50 border border-red-200 text-red-600 text-sm rounded-xl px-4 py-3">
-              {error}
-            </div>
+            <div className="bg-red-50 border border-red-200 text-red-600 text-sm rounded-xl px-4 py-3">{error}</div>
           )}
 
           <TermsCheck checked={agreed} onChange={setAgreed} />
 
           <Button fullWidth type="submit" disabled={!agreed || loading}>
-            {loading ? "Submitting..." : "Submit Application"}
+            {loading ? "Creating account..." : "Create account"}
           </Button>
+
+          <p className="text-center text-sm text-muted">
+            Already have an account?{" "}
+            <Link href="/login" className="text-teal font-semibold">
+              Log in
+            </Link>
+          </p>
         </form>
       </div>
     </div>

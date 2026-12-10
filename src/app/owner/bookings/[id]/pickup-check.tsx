@@ -29,7 +29,7 @@ export function PickupCheck({ bookingId, license, checkedAt }: Props) {
       toast(result.error, "error");
       return;
     }
-    toast("License checked. Enjoy the ride!", "success");
+    toast("License checked. Now take the payment.", "success");
     router.refresh();
   }
 
@@ -99,7 +99,7 @@ export function PickupCheck({ bookingId, license, checkedAt }: Props) {
       {!checkedAt && (
         <div className="mt-4 space-y-2">
           <Button fullWidth onClick={handleChecked} disabled={loading}>
-            {loading ? "Saving..." : "License checked, hand over keys"}
+            {loading ? "Saving..." : "License checked"}
           </Button>
           <p className="text-xs text-muted text-center">
             If the license or the person doesn&apos;t match, don&apos;t hand

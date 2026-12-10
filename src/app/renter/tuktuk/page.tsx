@@ -9,14 +9,51 @@ import {
   StatusBadge,
   Countdown,
   EmptyState,
+  ConfirmSheet,
+  Textarea,
   useToast,
 } from "@/components/ui";
 import { IconTuktuk, IconClock, IconMapPin } from "@/components/icons";
 import {
+  cancelTuktukRequest,
   createTuktukRequest,
   getRenterTuktukRequests,
+  getRidePaymentDetails,
+  RidePaymentDetails,
   TuktukRequest,
 } from "@/lib/data/tuktuk";
+import { manilaToday } from "@/lib/format-dates";
+import { RIDE_LABELS, rideWhen } from "@/lib/ride-status";
+
+/** How the driver takes payment, shown once a driver accepts. */
+function PayTheDriver({ ride }: { ride: TuktukRequest }) {
+  const [details, setDetails] = useState<RidePaymentDetails | null>(null);
+  useEffect(() => {
+    getRidePaymentDetails(ride.id).then(setDetails);
+  }, [ride.id]);
+
+  const ways = details
+    ? [
+        details.accepts_cash && "cash",
+        details.gcash_number && `GCash ${details.gcash_number}${details.gcash_name ? ` (${details.gcash_name})` : ""}`,
+        details.maya_number && `Maya ${details.maya_number}${details.maya_name ? ` (${details.maya_name})` : ""}`,
+      ].filter(Boolean)
+    : ["cash"];
+
+  return (
+    <div className="bg-teal/5 border border-teal/15 rounded-xl px-3 py-2.5 mt-3 text-sm">
+      <p className="text-ink">
+        Pay <strong>₱{Number(ride.total_amount).toLocaleString()}</strong> to your driver at the end of the ride.
+      </p>
+      <p className="text-xs text-muted mt-1">They take {ways.join(", or ")}. Don&apos;t pay before the ride.</p>
+      {ride.driver?.phone && (
+        <a href={`tel:${ride.driver.phone}`} className="block text-xs text-teal font-semibold mt-2">
+          Call {ride.driver.full_name.split(" ")[0]}: {ride.driver.phone}
+        </a>
+      )}
+    </div>
+  );
+}
 
 export default function TuktukRequestPage() {
   const { toast } = useToast();
@@ -24,10 +61,34 @@ export default function TuktukRequestPage() {
   const [error, setError] = useState("");
   const [requests, setRequests] = useState<TuktukRequest[]>([]);
   const [showForm, setShowForm] = useState(true);
+  const [cancelling, setCancelling] = useState<TuktukRequest | null>(null);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    getRenterTuktukRequests().then(setRequests);
+    getRenterTuktukRequests().then((rs) => {
+      setRequests(rs);
+      // Open on "My Rides" when a ride is waiting or confirmed
+      if (rs.some((r) => ["pending_driver_response", "accepted_awaiting_payment"].includes(r.status))) {
+        setShowForm(false);
+      }
+    });
   }, []);
+
+  async function confirmCancel() {
+    if (!cancelling) return;
+    setBusy(true);
+    const result = await cancelTuktukRequest(cancelling.id, reason);
+    setBusy(false);
+    if (result.error) {
+      toast(result.error, "error");
+      return;
+    }
+    toast("Ride cancelled", "success");
+    setCancelling(null);
+    setReason("");
+    getRenterTuktukRequests().then(setRequests);
+  }
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -43,7 +104,7 @@ export default function TuktukRequestPage() {
       return;
     }
 
-    toast("Tuktuk request submitted!", "success");
+    toast("Request sent. Drivers have an hour to accept.", "success");
     setLoading(false);
     setShowForm(false);
     getRenterTuktukRequests().then(setRequests);
@@ -91,7 +152,7 @@ export default function TuktukRequestPage() {
               placeholder="Where are you going?"
               required
             />
-            <Input label="Date" name="ride_date" type="date" required />
+            <Input label="Date" name="ride_date" type="date" min={manilaToday()} defaultValue={manilaToday()} required />
             <Input label="Time" name="ride_time" type="time" required />
             <Input
               label="Number of Passengers"
@@ -109,8 +170,8 @@ export default function TuktukRequestPage() {
             )}
 
             <p className="text-xs text-muted text-center">
-              A driver has 1 hour to accept your request. If no response, it
-              expires automatically.
+              Drivers have an hour to accept and set the fare. You pay the
+              driver at the end of the ride, in cash or by GCash or Maya.
             </p>
 
             <Button fullWidth type="submit" disabled={loading}>
@@ -141,25 +202,21 @@ export default function TuktukRequestPage() {
                     </span>
                   </div>
                 </div>
-                <StatusBadge status={r.status} />
+                <StatusBadge status={r.status} label={RIDE_LABELS[r.status]} />
               </div>
               <div className="flex items-center gap-4 text-xs text-muted">
+                <span>{rideWhen(r.ride_date, r.ride_time)}</span>
                 <span>
-                  {new Date(r.ride_date).toLocaleDateString("en-PH", {
-                    month: "short",
-                    day: "numeric",
-                  })}
+                  {r.passengers} passenger{r.passengers !== 1 ? "s" : ""}
                 </span>
-                <span>{r.ride_time}</span>
-                <span>{r.passengers} pax</span>
               </div>
               <div className="flex items-center justify-between mt-2">
                 {r.total_amount ? (
                   <span className="font-bold text-teal text-sm">
-                    ₱{r.total_amount.toLocaleString()}
+                    ₱{Number(r.total_amount).toLocaleString()}
                   </span>
                 ) : (
-                  <span className="text-xs text-muted">Fare TBD</span>
+                  <span className="text-xs text-muted">The driver sets the fare</span>
                 )}
                 {r.status === "pending_driver_response" && (
                   <div className="flex items-center gap-1 text-xs text-muted">
@@ -168,15 +225,55 @@ export default function TuktukRequestPage() {
                   </div>
                 )}
               </div>
-              {r.driver && (
+              {r.driver && r.status !== "declined" && (
                 <p className="text-xs text-muted mt-1">
                   Driver: {r.driver.full_name}
                 </p>
+              )}
+              {r.status === "accepted_awaiting_payment" && <PayTheDriver ride={r} />}
+              {r.status === "declined" && r.decline_reason && (
+                <p className="text-xs text-muted mt-1">Reason: {r.decline_reason}</p>
+              )}
+              {r.status === "cancelled" && r.cancelled_by === "driver" && r.cancel_reason && (
+                <p className="text-xs text-muted mt-1">The driver cancelled: {r.cancel_reason}</p>
+              )}
+              {["pending_driver_response", "accepted_awaiting_payment"].includes(r.status) && (
+                <button
+                  type="button"
+                  onClick={() => setCancelling(r)}
+                  className="w-full text-center text-sm text-red-600 font-medium mt-3 py-1"
+                >
+                  Cancel ride
+                </button>
               )}
             </Card>
           ))
         )}
       </div>
+
+      <ConfirmSheet
+        open={!!cancelling}
+        onClose={() => setCancelling(null)}
+        onConfirm={confirmCancel}
+        title="Cancel this ride?"
+        description={
+          cancelling?.status === "accepted_awaiting_payment"
+            ? "Your driver is told right away."
+            : "Your request is withdrawn and drivers won't see it any more."
+        }
+        confirmLabel="Cancel ride"
+        confirmVariant="danger"
+        loading={busy}
+      >
+        {cancelling?.status === "accepted_awaiting_payment" && (
+          <Textarea
+            placeholder="Tell the driver why (optional)"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            maxLength={300}
+          />
+        )}
+      </ConfirmSheet>
     </div>
   );
 }

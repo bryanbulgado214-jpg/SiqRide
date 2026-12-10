@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { Card, SectionTitle, VehicleImg } from "@/components/ui";
+import { vehiclePlace } from "@/lib/siquijor";
 import { IconMapPin, IconSearch, IconStar, IconTuktuk } from "@/components/icons";
 import { isSignedIn } from "@/lib/auth/session";
 import { searchVehicles } from "@/lib/data/vehicles";
+import { InstallPrompt } from "@/components/install-prompt";
 
 const FEATURED_COUNT = 6;
 
@@ -51,6 +53,8 @@ export default async function RenterHomePage() {
           </Link>
         </div>
 
+        <InstallPrompt />
+
         {/* Available vehicles */}
         <div>
           <SectionTitle
@@ -84,7 +88,7 @@ export default async function RenterHomePage() {
                         </h3>
                         <div className="flex items-center gap-1 text-xs text-muted mt-0.5">
                           <IconMapPin size={12} />
-                          <span className="truncate">{v.location}</span>
+                          <span className="truncate">{vehiclePlace(v)}</span>
                         </div>
                       </div>
                       <div className="flex items-center justify-between">

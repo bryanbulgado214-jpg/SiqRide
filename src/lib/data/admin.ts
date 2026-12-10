@@ -185,16 +185,32 @@ export interface OwnerApplication {
   id: string;
   applicant_id: string;
   owner_role: string;
+  id_type: string | null;
   id_url: string | null;
+  id_back_url: string | null;
   selfie_url: string | null;
+  municipality: string | null;
+  address: string | null;
   status: string;
+  /** The last rejection reason, if this is a resubmission. */
   admin_notes: string | null;
+  submitted_at: string | null;
   created_at: string;
+  /** Rental businesses (00017) */
+  account_type: "individual" | "business";
+  business_name: string | null;
+  business_reg_type: string | null;
+  business_reg_number: string | null;
+  business_permit_url: string | null;
+  fleet_size: number | null;
   applicant: {
     full_name: string;
     email: string;
+    phone: string | null;
     avatar_url: string | null;
   } | null;
+  /** Short-lived links to the private photos. */
+  photos: { front: string | null; back: string | null; selfie: string | null; permit: string | null };
 }
 
 export async function getPendingOwnerApplications(): Promise<
@@ -208,14 +224,32 @@ export async function getPendingOwnerApplications(): Promise<
     .select(
       `
       *,
-      applicant:profiles!owner_driver_applications_applicant_id_fkey(full_name, email, avatar_url)
+      applicant:profiles!owner_driver_applications_applicant_id_fkey(full_name, email, phone, avatar_url)
     `
     )
     .eq("status", "pending")
-    .order("created_at", { ascending: true });
+    .order("submitted_at", { ascending: true, nullsFirst: true });
 
   if (error || !data) return [];
-  return data as unknown as OwnerApplication[];
+
+  // The ids and selfies buckets are private; storage policies let admins read them.
+  const sign = async (bucket: "ids" | "selfies", path: string | null) => {
+    if (!path) return null;
+    const { data: signed } = await supabase.storage.from(bucket).createSignedUrl(path, 60 * 60);
+    return signed?.signedUrl ?? null;
+  };
+  const rows = data as unknown as Omit<OwnerApplication, "photos">[];
+  return Promise.all(
+    rows.map(async (a) => ({
+      ...a,
+      photos: {
+        front: await sign("ids", a.id_url),
+        back: await sign("ids", a.id_back_url),
+        selfie: await sign("selfies", a.selfie_url),
+        permit: await sign("ids", a.business_permit_url),
+      },
+    }))
+  );
 }
 
 export async function approveOwnerApplication(applicationId: string) {
@@ -224,7 +258,7 @@ export async function approveOwnerApplication(applicationId: string) {
 
   const { data: app } = await supabase
     .from("owner_driver_applications")
-    .select("id, applicant_id")
+    .select("id, applicant_id, owner_role")
     .eq("id", applicationId)
     .single();
 
@@ -243,8 +277,11 @@ export async function approveOwnerApplication(applicationId: string) {
   await notify(supabase, {
     user_id: app.applicant_id,
     title: "Application approved!",
-    body: "Your owner/driver application has been approved. You can now list vehicles.",
-    link: "/owner",
+    body:
+      app.owner_role === "driver"
+        ? "Welcome to SiqRide! You can now accept tuktuk ride requests."
+        : "Welcome to SiqRide! Add your first scooter: listings go live once our team checks them.",
+    link: app.owner_role === "driver" ? "/owner/tuktuk-requests" : "/owner/vehicles/new",
   });
 
   return {};
@@ -276,8 +313,9 @@ export async function rejectOwnerApplication(
     user_id: app.applicant_id,
     title: "Application rejected",
     body: note
-      ? `Your application was rejected: ${note}`
-      : "Your owner/driver application was rejected.",
+      ? `Please fix this and send your application again: ${note}`
+      : "Please check your application and send it again.",
+    link: "/apply",
   });
 
   return {};
@@ -294,10 +332,19 @@ export interface PendingVehicle {
   plate_number: string;
   daily_rate: number;
   location: string;
+  town: string | null;
   status: string;
   created_at: string;
-  owner: { full_name: string; email: string } | null;
-  photos: { photo_url: string }[];
+  description: string | null;
+  submitted_at: string | null;
+  owner_id: string;
+  owner: { full_name: string; email: string; phone: string | null } | null;
+  photos: { photo_url: string; sort_order: number }[];
+  /** Short-lived links to the private papers (00017) */
+  papers: { cr: string | null; or: string | null; deed: string | null };
+  /** The owner's rental business, if any, and how many vehicles they have live */
+  business_name: string | null;
+  owner_live_vehicles: number;
 }
 
 export async function getPendingVehicles(): Promise<PendingVehicle[]> {
@@ -309,15 +356,50 @@ export async function getPendingVehicles(): Promise<PendingVehicle[]> {
     .select(
       `
       *,
-      owner:profiles!vehicles_owner_id_fkey(full_name, email),
-      photos:vehicle_photos(photo_url)
+      owner:profiles!vehicles_owner_id_fkey(full_name, email, phone),
+      photos:vehicle_photos(photo_url, sort_order)
     `
     )
     .eq("status", "pending_approval")
-    .order("created_at", { ascending: true });
+    .order("owner_id")
+    .order("submitted_at", { ascending: true, nullsFirst: true });
 
   if (error || !data) return [];
-  return data as unknown as PendingVehicle[];
+  type Row = Omit<PendingVehicle, "papers" | "business_name" | "owner_live_vehicles"> & {
+    cr_url: string | null;
+    or_url: string | null;
+    deed_url: string | null;
+  };
+  const rows = data as unknown as Row[];
+  const ownerIds = [...new Set(rows.map((r) => r.owner_id))];
+  const [businesses, live] = await Promise.all([
+    supabase
+      .from("owner_driver_applications")
+      .select("applicant_id, business_name")
+      .in("applicant_id", ownerIds)
+      .eq("account_type", "business"),
+    supabase.from("vehicles").select("owner_id").in("owner_id", ownerIds).eq("status", "approved"),
+  ]);
+  const businessOf = new Map<string, string | null>(
+    ((businesses.data ?? []) as { applicant_id: string; business_name: string | null }[]).map((b) => [
+      b.applicant_id,
+      b.business_name,
+    ])
+  );
+  const sign = async (path: string | null) => {
+    if (!path) return null;
+    const { data: signed } = await supabase.storage.from("vehicle-docs").createSignedUrl(path, 60 * 60);
+    return signed?.signedUrl ?? null;
+  };
+  return Promise.all(
+    rows.map(async (r) => ({
+      ...r,
+      photos: [...r.photos].sort((a, b) => a.sort_order - b.sort_order),
+      papers: { cr: await sign(r.cr_url), or: await sign(r.or_url), deed: await sign(r.deed_url) },
+      business_name: businessOf.get(r.owner_id) ?? null,
+      owner_live_vehicles: ((live.data ?? []) as { owner_id: string }[]).filter((v) => v.owner_id === r.owner_id).length,
+    }))
+  );
 }
 
 export async function approveVehicle(vehicleId: string) {
@@ -326,7 +408,7 @@ export async function approveVehicle(vehicleId: string) {
 
   const { data: v } = await supabase
     .from("vehicles")
-    .select("id, owner_id, make, model")
+    .select("id, owner_id, make, model, plate_number")
     .eq("id", vehicleId)
     .single();
 
@@ -342,7 +424,7 @@ export async function approveVehicle(vehicleId: string) {
   await notify(supabase, {
     user_id: v.owner_id,
     title: "Vehicle approved!",
-    body: `Your ${v.make} ${v.model} has been approved and is now visible to renters.`,
+    body: `Your ${v.make} ${v.model} (${v.plate_number}) has been approved and is now visible to renters.`,
     link: "/owner/vehicles",
   });
 
@@ -372,9 +454,9 @@ export async function rejectVehicle(vehicleId: string, note: string) {
     user_id: v.owner_id,
     title: "Vehicle rejected",
     body: note
-      ? `Your vehicle listing was rejected: ${note}`
-      : "Your vehicle listing was rejected.",
-    link: "/owner/vehicles",
+      ? `Please fix your listing and send it again: ${note}`
+      : "Please check your listing and send it again.",
+    link: `/owner/vehicles/${vehicleId}/edit`,
   });
 
   return {};

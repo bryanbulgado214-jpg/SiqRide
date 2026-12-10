@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { TopBar, Card, Avatar, StatusBadge } from "@/components/ui";
 import { LogoutButton } from "@/components/logout-button";
+import { EmailAlertsToggle } from "@/components/email-alerts-toggle";
 import { useAuth } from "@/lib/auth/context";
 import { IconCar, IconCalendar, IconDollar, IconMessage, IconBell, IconHelp } from "@/components/icons";
 
@@ -11,6 +12,7 @@ const menuItems = [
   { label: "Booking Requests", href: "/owner/booking-requests", icon: IconCalendar },
   { label: "My Bookings", href: "/owner/bookings", icon: IconCalendar },
   { label: "Earnings", href: "/owner/earnings", icon: IconDollar },
+  { label: "How renters pay you", href: "/owner/profile/payment-details", icon: IconDollar },
   { label: "Messages", href: "/owner/messages", icon: IconMessage },
   { label: "Notifications", href: "/owner/notifications", icon: IconBell },
   { label: "Help & FAQ", href: "/help", icon: IconHelp },
@@ -56,6 +58,8 @@ export default function OwnerProfilePage() {
             </Link>
           ))}
         </Card>
+
+        <EmailAlertsToggle />
 
         <LogoutButton />
       </div>

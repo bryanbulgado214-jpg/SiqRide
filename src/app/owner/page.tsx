@@ -5,6 +5,7 @@ import {
   getOwnerDashboardStats,
   getOwnerBookingRequests,
 } from "@/lib/data/owner";
+import { InstallPrompt } from "@/components/install-prompt";
 
 export default async function OwnerDashboardPage() {
   const [stats, requests] = await Promise.all([
@@ -23,6 +24,8 @@ export default async function OwnerDashboardPage() {
       </div>
 
       <div className="px-4 -mt-4 space-y-6">
+        <InstallPrompt audience="owner" />
+
         {/* Stats */}
         <div className="grid grid-cols-2 gap-3">
           <StatCard

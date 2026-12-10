@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Input, Field, UploadTile, useToast } from "@/components/ui";
 import { submitVerification } from "@/lib/data/verification";
-import { uploadVerificationPhoto } from "@/lib/verification/upload-photo";
+import { uploadPrivatePhoto } from "@/lib/upload-photo";
 
 interface Defaults {
   fullName: string;
@@ -62,9 +62,9 @@ export function VerifyForm({ userId, next, instant, defaults }: Props) {
     try {
       setStage("uploading");
       const [licenseFrontPath, licenseBackPath, selfiePath] = await Promise.all([
-        uploadVerificationPhoto("licenses", userId, "license-front", photos.front),
-        uploadVerificationPhoto("licenses", userId, "license-back", photos.back),
-        uploadVerificationPhoto("selfies", userId, "selfie", photos.selfie),
+        uploadPrivatePhoto("licenses", userId, "license-front", photos.front),
+        uploadPrivatePhoto("licenses", userId, "license-back", photos.back),
+        uploadPrivatePhoto("selfies", userId, "selfie", photos.selfie),
       ]);
 
       setStage("submitting");

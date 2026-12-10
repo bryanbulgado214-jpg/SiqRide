@@ -1,6 +1,7 @@
 import { TopBar, Card, StatusBadge, EmptyState } from "@/components/ui";
 import { IconTuktuk, IconMapPin } from "@/components/icons";
 import { getAllTuktukRequests } from "@/lib/data/admin";
+import { RIDE_LABELS } from "@/lib/ride-status";
 
 export default async function AdminTuktukRequestsPage() {
   const requests = await getAllTuktukRequests();
@@ -29,7 +30,7 @@ export default async function AdminTuktukRequestsPage() {
                     </p>
                   )}
                 </div>
-                <StatusBadge status={r.status} />
+                <StatusBadge status={r.status} label={RIDE_LABELS[r.status]} />
               </div>
               <div className="space-y-1 mb-2">
                 <div className="flex items-center gap-1 text-xs">

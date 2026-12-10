@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
+import { isOnSiquijor } from "@/lib/siquijor";
 import { notify } from "@/lib/notify";
 
 export interface BookingWithDetails {
@@ -11,6 +12,8 @@ export interface BookingWithDetails {
   pickup_date: string;
   return_date: string;
   pickup_location: string | null;
+  pickup_lat: number | null;
+  pickup_lng: number | null;
   duration_days: number;
   daily_rate: number;
   total_amount: number;
@@ -18,6 +21,12 @@ export interface BookingWithDetails {
   decline_reason: string | null;
   request_expires_at: string;
   created_at: string;
+  /** Pay at pickup and no-shows (00013) */
+  license_checked_at: string | null;
+  no_show_by: "owner" | "renter" | null;
+  no_show_note: string | null;
+  renter_pickup_confirmed_at: string | null;
+  renter_returned_on: string | null;
   vehicle: {
     make: string;
     model: string;
@@ -103,7 +112,18 @@ export async function createBooking(formData: FormData) {
   const vehicleId = formData.get("vehicle_id") as string;
   const pickupDate = formData.get("pickup_date") as string;
   const returnDate = formData.get("return_date") as string;
-  const pickupLocation = (formData.get("pickup_location") as string) || null;
+  const pickupLocation = ((formData.get("pickup_location") as string) || "").trim().slice(0, 200) || null;
+  // Optional pin from the map (00015); the database also checks it's on Siquijor.
+  const rawLat = formData.get("pickup_lat");
+  const rawLng = formData.get("pickup_lng");
+  let pickupPoint: { pickup_lat: number; pickup_lng: number } | null = null;
+  if (rawLat || rawLng) {
+    const p = { lat: Number(rawLat), lng: Number(rawLng) };
+    if (!Number.isFinite(p.lat) || !Number.isFinite(p.lng) || !isOnSiquijor(p)) {
+      return { error: "The pin must be on Siquijor. Move it or remove it." };
+    }
+    pickupPoint = { pickup_lat: p.lat, pickup_lng: p.lng };
+  }
 
   if (!vehicleId || !pickupDate || !returnDate) {
     return { error: "All date fields are required." };
@@ -141,6 +161,7 @@ export async function createBooking(formData: FormData) {
       pickup_date: pickupDate,
       return_date: returnDate,
       pickup_location: pickupLocation,
+      ...pickupPoint,
       duration_days: durationDays,
       daily_rate: vehicle.daily_rate,
       total_amount: totalAmount,
