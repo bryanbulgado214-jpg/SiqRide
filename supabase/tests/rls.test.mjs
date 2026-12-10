@@ -1239,6 +1239,7 @@ test('a rental business applies with its registration and permit, and renters se
       fleet.push((await db.query(`INSERT INTO vehicles (owner_id, type, make, model, year, plate_number, daily_rate, location, town, status, cr_url, or_url) VALUES ($1, 'scooter', 'Honda', 'Beat', 2023, $2, 350, 'San Juan', 'San Juan', 'pending_approval', $3, $4) RETURNING id`, [shop, plate, p.cr, p.or])).rows[0].id)
     }
   })
+  for (const v of fleet) await db.query(`INSERT INTO vehicle_photos (vehicle_id, photo_url) VALUES ($1, 'https://example.com/p.jpg')`, [v])
   await as(db, U.admin, () => db.query(`UPDATE vehicles SET status = 'approved' WHERE id = ANY($1)`, [fleet]))
   const seen = await asGuest(db, () => db.query(`SELECT business_name, listed_vehicles FROM public_profiles WHERE id = $1`, [shop]))
   assert.deepEqual(seen.rows[0], { business_name: 'Pedro Scooter Rentals', listed_vehicles: 2 })
@@ -1372,68 +1373,77 @@ test('listings need one of the six towns, and existing ones were given theirs', 
   assert.equal((await db.query('SELECT town, daily_rate FROM vehicles WHERE id = $1', [VEHICLE])).rows[0].town, 'Siquijor')
 })
 
-test('listings approved before the CR/OR check get a deadline, a reminder, then leave search until papers are added', async () => {
+test('an admin can approve a listing only with its CR, OR, town, a photo and an approved owner', async () => {
   const db = await fixtureDb()
-  const now = new Date()
-  const at = (days) => new Date(now.getTime() + days * 86400_000).toISOString()
-  const run = async (days) => (await db.query('SELECT enforce_listing_papers($1) AS r', [at(days)])).rows[0].r
-  const row = async () => (await db.query('SELECT status, papers_due_at, papers_reminded_at, admin_notes FROM vehicles WHERE id = $1', [VEHICLE])).rows[0]
-  const titles = async () => (await notificationsFor(db, U.owner)).map((n) => n.title)
+  const approve = (vid) => as(db, U.admin, () => db.query(`UPDATE vehicles SET status = 'approved' WHERE id = $1`, [vid]))
+  const addPhoto = (vid) => db.query(`INSERT INTO vehicle_photos (vehicle_id, photo_url) VALUES ($1, 'https://example.com/p.jpg')`, [vid])
+  // Rows an owner couldn't send through the app (the API checks papers on submit), made directly
+  const listing = async (owner, plate, extra = '') => (await db.query(
+    `INSERT INTO vehicles (owner_id, type, make, model, year, plate_number, daily_rate, location, status ${extra ? ', ' + extra.split('=')[0] : ''})
+     VALUES ($1, 'scooter', 'Yamaha', 'Mio', 2023, $2, 350, 'Near the port', 'pending_approval' ${extra ? ', ' + extra.split('=')[1] : ''}) RETURNING id`,
+    [owner, plate])).rows[0].id
 
-  // The API can't run the job
-  await as(db, U.owner, () => assert.rejects(db.query('SELECT enforce_listing_papers()'), /permission denied/))
+  const noPapers = await listing(U.owner, 'APR 1', `town='Larena'`)
+  await addPhoto(noPapers)
+  await assert.rejects(approve(noPapers), /CR and latest OR/)
 
-  // The fixture listing (approved, no papers) is asked for them once, with 14 days
-  assert.deepEqual(await run(0), { asked: 1, reminded: 0, paused: 0 })
-  assert.deepEqual(await run(0), { asked: 0, reminded: 0, paused: 0 })
-  const due = (await row()).papers_due_at
-  assert.ok(Math.abs(due.getTime() - new Date(at(14)).getTime()) < 1000)
-  assert.deepEqual(await titles(), ['Add the CR and OR for your listings'])
-  assert.match((await notificationsFor(db, U.owner))[0].link, /\/owner\/vehicles/)
+  const papers = await uploadVehiclePapers(db, U.owner, 'apr')
+  const ok = (await as(db, U.owner, () => db.query(
+    `INSERT INTO vehicles (owner_id, type, make, model, year, plate_number, daily_rate, location, town, status, cr_url, or_url)
+     VALUES ($1, 'scooter', 'Yamaha', 'Mio', 2023, 'APR 2', 350, 'Near the port', 'Larena', 'pending_approval', $2, $3) RETURNING id`,
+    [U.owner, papers.cr, papers.or]))).rows[0].id
+  await assert.rejects(approve(ok), /photo of the vehicle/)
+  await addPhoto(ok)
+  await approve(ok)
+  assert.equal((await db.query('SELECT status FROM vehicles WHERE id = $1', [ok])).rows[0].status, 'approved')
 
-  // The owner can't move the deadline
-  await as(db, U.owner, () => db.query('UPDATE vehicles SET papers_due_at = NULL, daily_rate = 520 WHERE id = $1', [VEHICLE]))
-  assert.equal((await row()).papers_due_at.getTime(), due.getTime())
+  // Pausing and resuming an approved listing needs nothing new
+  await as(db, U.owner, async () => {
+    await db.query(`UPDATE vehicles SET status = 'inactive' WHERE id = $1`, [ok])
+    await db.query(`UPDATE vehicles SET status = 'approved' WHERE id = $1`, [ok])
+  })
 
-  // Reminder 3 days before, once; still listed
-  assert.deepEqual(await run(12), { asked: 0, reminded: 1, paused: 0 })
-  assert.deepEqual(await run(12.5), { asked: 0, reminded: 0, paused: 0 })
-  assert.equal((await row()).status, 'approved')
+  // No town, or an owner whose account isn't approved: no approval either
+  const p2 = await uploadVehiclePapers(db, U.pendingOwner, 'apr')
+  const pending = await listing(U.pendingOwner, 'APR 3', `cr_url, or_url, town='${p2.cr}', '${p2.or}', 'Lazi'`)
+  await addPhoto(pending)
+  await assert.rejects(approve(pending), /owner's account is approved/)
+  const noTown = await listing(U.owner, 'APR 4', `cr_url, or_url='${papers.cr}', '${papers.or}'`)
+  await addPhoto(noTown)
+  await assert.rejects(approve(noTown), /its town/)
+})
 
-  // Past the deadline: hidden from search, with the reason the owner sees on "Fix"
-  assert.deepEqual(await run(14.1), { asked: 0, reminded: 0, paused: 1 })
+test('listings live without papers are hidden until they are sent with papers and approved again', async () => {
+  const db = await fixtureDb()
+  const row = async () => (await db.query('SELECT status, admin_notes FROM vehicles WHERE id = $1', [VEHICLE])).rows[0]
+  await insertBooking(db, U.renter, { owner_id: U.owner, status: 'accepted_awaiting_payment' })
+
+  // The API can't run it; the migration runs it once
+  await as(db, U.owner, () => assert.rejects(db.query('SELECT hide_listings_without_papers()'), /permission denied/))
+  // The fixture listing (approved before the CR/OR check, no papers) is hidden at once
+  assert.equal((await db.query('SELECT hide_listings_without_papers() AS n')).rows[0].n, 1)
   const hidden = await row()
   assert.equal(hidden.status, 'rejected')
   assert.match(hidden.admin_notes, /CR and latest OR/)
-  assert.deepEqual(await titles(), ['Add the CR and OR for your listings', 'Papers due soon', 'Listings hidden until papers are added'])
+  const alert = (await notificationsFor(db, U.owner)).at(-1)
+  assert.equal(alert.title, 'Add the CR and OR for your listings')
+  assert.equal(alert.link, '/owner/vehicles')
+  assert.equal((await db.query('SELECT hide_listings_without_papers() AS n')).rows[0].n, 0)
+
+  // Gone from search; the renter with a booking still sees the vehicle
   assert.equal((await as(db, U.stranger, () => db.query('SELECT id FROM vehicles WHERE id = $1', [VEHICLE]))).rows.length, 0)
-
-  // A renter with a booking on it still sees the vehicle; other renters don't
-  await insertBooking(db, U.renter, { owner_id: U.owner, status: 'accepted_awaiting_payment' })
   assert.equal((await as(db, U.renter, () => db.query('SELECT id FROM vehicles WHERE id = $1', [VEHICLE]))).rows.length, 1)
-  assert.equal((await as(db, U.unverified, () => db.query('SELECT id FROM vehicles WHERE id = $1', [VEHICLE]))).rows.length, 0)
 
-  // The owner adds the papers and sends it for review: the deadline is gone, an admin approves it again
+  // The owner can't put it back live themselves
+  await as(db, U.owner, () => assert.rejects(db.query(`UPDATE vehicles SET status = 'approved' WHERE id = $1`, [VEHICLE]), /needs an admin/))
+
+  // They add the papers and send it for review; an admin approves it again
   const papers = await uploadVehiclePapers(db, U.owner, 'old')
   await as(db, U.owner, () => db.query(
     `UPDATE vehicles SET cr_url = $2, or_url = $3, town = 'Siquijor', status = 'pending_approval' WHERE id = $1`, [VEHICLE, papers.cr, papers.or]))
-  const fixed = await row()
-  assert.equal(fixed.status, 'pending_approval')
-  assert.equal(fixed.papers_due_at, null)
-  assert.deepEqual(await run(20), { asked: 0, reminded: 0, paused: 0 })
-})
-
-test('a listing given its papers before the deadline keeps no deadline and is not hidden', async () => {
-  const db = await fixtureDb()
-  await db.query('SELECT enforce_listing_papers()')
-  const papers = await uploadVehiclePapers(db, U.owner, 'early')
-  // Adding papers to a live listing sends it for review (00017) and clears the deadline
-  await as(db, U.owner, () => db.query(`UPDATE vehicles SET cr_url = $2, or_url = $3, town = 'Siquijor' WHERE id = $1`, [VEHICLE, papers.cr, papers.or]))
-  const r = (await db.query('SELECT status, papers_due_at FROM vehicles WHERE id = $1', [VEHICLE])).rows[0]
-  assert.equal(r.status, 'pending_approval')
-  assert.equal(r.papers_due_at, null)
-  const later = new Date(Date.now() + 30 * 86400_000).toISOString()
-  assert.deepEqual((await db.query('SELECT enforce_listing_papers($1) AS r', [later])).rows[0].r, { asked: 0, reminded: 0, paused: 0 })
+  await db.query(`INSERT INTO vehicle_photos (vehicle_id, photo_url) VALUES ($1, 'https://example.com/p.jpg')`, [VEHICLE])
+  await as(db, U.admin, () => db.query(`UPDATE vehicles SET status = 'approved' WHERE id = $1`, [VEHICLE]))
+  assert.equal((await row()).status, 'approved')
 })
 
 // ── Tuktuk rides, paid to the driver (00020) ────────────────

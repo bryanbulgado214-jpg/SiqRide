@@ -85,8 +85,6 @@ export interface OwnerVehicle {
   cr_url: string | null;
   or_url: string | null;
   deed_url: string | null;
-  /** Set for listings approved before the CR/OR check: add papers by then or it leaves search (00022). */
-  papers_due_at: string | null;
   photos: { id: string; photo_url: string; sort_order: number }[];
 }
 

@@ -42,7 +42,6 @@ export default function EditVehiclePage() {
   const [status, setStatus] = useState("");
   const [adminNotes, setAdminNotes] = useState<string | null>(null);
   const [hasPapers, setHasPapers] = useState(false);
-  const [papersDue, setPapersDue] = useState<string | null>(null);
   const [originalPlate, setOriginalPlate] = useState("");
   const [userId, setUserId] = useState("");
   const [papers, setPapers] = useState<Papers>({ cr: null, or: null, deed: null });
@@ -54,7 +53,6 @@ export default function EditVehiclePage() {
         setStatus(v.status);
         setAdminNotes(v.admin_notes);
         setHasPapers(!!(v.cr_url && v.or_url));
-        setPapersDue(v.papers_due_at);
         setOriginalPlate(v.plate_number);
         setUserId(v.owner_id); // papers go in the owner's own folder
         setForm({
@@ -219,13 +217,6 @@ export default function EditVehiclePage() {
                   ? "New papers or a new plate number send the listing back for review, and it's hidden until we check it."
                   : "Only our team sees them."}
               </p>
-              {papersDue && status !== "rejected" && (
-                <p className="text-xs text-amber-800 bg-amber-50 rounded-lg px-3 py-2 mt-2">
-                  Needed by{" "}
-                  {new Date(papersDue).toLocaleDateString("en-PH", { month: "short", day: "numeric", timeZone: "Asia/Manila" })}
-                  , or this listing is hidden from search until you add them.
-                </p>
-              )}
             </div>
             <div className="grid grid-cols-2 gap-3">
               <Field label={hasPapers ? "New CR" : "CR (Certificate of Registration)"}>
