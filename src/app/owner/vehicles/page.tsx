@@ -15,6 +15,7 @@ import { getMyApplication } from "@/lib/data/owner-application";
 export default async function OwnerVehiclesPage() {
   const [vehicles, me] = await Promise.all([getOwnerVehicles(), getMyApplication()]);
   const business = me?.application?.account_type === "business" ? me.application.business_name : null;
+  const papersDue = vehicles.filter((v) => v.papers_due_at && v.status !== "rejected");
   const count = (...statuses: string[]) => vehicles.filter((v) => statuses.includes(v.status)).length;
   const fleet = [
     { label: "Live", value: count("approved") },
@@ -53,6 +54,18 @@ export default async function OwnerVehiclesPage() {
             </p>
           </Card>
         )}
+        {papersDue.length > 0 && (
+          <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
+            <p className="text-sm font-semibold text-amber-800">
+              Add the CR and OR for {papersDue.length === 1 ? "1 listing" : `${papersDue.length} listings`}
+            </p>
+            <p className="text-sm text-amber-700 mt-0.5">
+              SiqRide now checks the papers of every vehicle. Add photos of the CR and latest OR on each
+              listing&rsquo;s Edit page by {dueDate(papersDue.map((v) => v.papers_due_at!).sort()[0])}, or it will be
+              hidden from search until you do. We check them before it goes live again.
+            </p>
+          </div>
+        )}
         {vehicles.length === 0 ? (
           <EmptyState
             icon={<IconCar size={40} />}
@@ -84,6 +97,11 @@ export default async function OwnerVehiclesPage() {
                   <StatusBadge status={v.status} />
                 </div>
                 <p className="text-xs text-muted mt-1">Plate {v.plate_number}</p>
+                {v.papers_due_at && v.status !== "rejected" && (
+                  <p className="text-xs text-amber-800 bg-amber-50 rounded-lg px-3 py-2 mt-2">
+                    Add the CR and OR by {dueDate(v.papers_due_at)} to stay in search.
+                  </p>
+                )}
                 {v.status === "rejected" && v.admin_notes && (
                   <p className="text-xs text-red-600 bg-red-50 rounded-lg px-3 py-2 mt-2">
                     To fix: {v.admin_notes}
@@ -119,4 +137,8 @@ export default async function OwnerVehiclesPage() {
       </div>
     </div>
   );
+}
+
+function dueDate(iso: string) {
+  return new Date(iso).toLocaleDateString("en-PH", { month: "short", day: "numeric", timeZone: "Asia/Manila" });
 }

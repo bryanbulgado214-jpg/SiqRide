@@ -1,7 +1,7 @@
 import { TopBar, Card, Badge, EmptyState, VehicleImg } from "@/components/ui";
 import { IconCar } from "@/components/icons";
 import { vehiclePlace } from "@/lib/siquijor";
-import { getPendingVehicles, approveVehicle, rejectVehicle } from "@/lib/data/admin";
+import { getPendingVehicles, getListingsMissingPapers, approveVehicle, rejectVehicle } from "@/lib/data/admin";
 import { AdminApproveReject } from "@/components/admin-action";
 import { DocPhoto } from "@/components/doc-photo";
 
@@ -9,7 +9,7 @@ import { DocPhoto } from "@/components/doc-photo";
 // Check: the plate in the photos matches the CR and OR, the OR is current, and
 // the CR is in the owner's or business's name (or there's a deed of sale).
 export default async function VehicleApprovalsPage() {
-  const vehicles = await getPendingVehicles();
+  const [vehicles, missing] = await Promise.all([getPendingVehicles(), getListingsMissingPapers()]);
 
   return (
     <div className="max-w-[430px] mx-auto pb-24">
@@ -76,6 +76,33 @@ export default async function VehicleApprovalsPage() {
               </div>
             </Card>
           ))
+        )}
+
+        {missing.length > 0 && (
+          <Card>
+            <h2 className="text-sm font-bold text-ink">Waiting for papers ({missing.length})</h2>
+            <p className="text-xs text-muted mt-0.5 mb-2">
+              Approved before the CR/OR check. Owners were asked to add them; listings without papers by the date
+              leave search automatically.
+            </p>
+            <ul className="divide-y divide-gray-100">
+              {missing.map((m) => (
+                <li key={m.id} className="py-2 flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <p className="font-medium text-ink truncate">
+                      {m.make} {m.model} · <span className="font-mono">{m.plate_number}</span>
+                    </p>
+                    <p className="text-muted truncate">{m.owner?.full_name ?? "Owner"}</p>
+                  </div>
+                  <span className={m.status === "rejected" ? "text-red-600 shrink-0" : "text-amber-700 shrink-0"}>
+                    {m.status === "rejected"
+                      ? "Hidden"
+                      : `Due ${new Date(m.papers_due_at).toLocaleDateString("en-PH", { month: "short", day: "numeric", timeZone: "Asia/Manila" })}`}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </Card>
         )}
       </div>
     </div>

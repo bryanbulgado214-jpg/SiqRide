@@ -402,6 +402,29 @@ export async function getPendingVehicles(): Promise<PendingVehicle[]> {
   );
 }
 
+export interface ListingMissingPapers {
+  id: string;
+  make: string;
+  model: string;
+  plate_number: string;
+  status: string;
+  papers_due_at: string;
+  owner: { full_name: string } | null;
+}
+
+/** Listings approved before the CR/OR check that still have no papers (00022), soonest deadline first. */
+export async function getListingsMissingPapers(): Promise<ListingMissingPapers[]> {
+  if (!isSupabaseConfigured()) return [];
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("vehicles")
+    .select("id, make, model, plate_number, status, papers_due_at, owner:profiles!vehicles_owner_id_fkey(full_name)")
+    .not("papers_due_at", "is", null)
+    .order("papers_due_at", { ascending: true });
+  if (error || !data) return [];
+  return data as unknown as ListingMissingPapers[];
+}
+
 export async function approveVehicle(vehicleId: string) {
   if (!isSupabaseConfigured()) return { error: "Supabase not configured" };
   const supabase = await createClient();

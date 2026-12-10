@@ -1372,6 +1372,70 @@ test('listings need one of the six towns, and existing ones were given theirs', 
   assert.equal((await db.query('SELECT town, daily_rate FROM vehicles WHERE id = $1', [VEHICLE])).rows[0].town, 'Siquijor')
 })
 
+test('listings approved before the CR/OR check get a deadline, a reminder, then leave search until papers are added', async () => {
+  const db = await fixtureDb()
+  const now = new Date()
+  const at = (days) => new Date(now.getTime() + days * 86400_000).toISOString()
+  const run = async (days) => (await db.query('SELECT enforce_listing_papers($1) AS r', [at(days)])).rows[0].r
+  const row = async () => (await db.query('SELECT status, papers_due_at, papers_reminded_at, admin_notes FROM vehicles WHERE id = $1', [VEHICLE])).rows[0]
+  const titles = async () => (await notificationsFor(db, U.owner)).map((n) => n.title)
+
+  // The API can't run the job
+  await as(db, U.owner, () => assert.rejects(db.query('SELECT enforce_listing_papers()'), /permission denied/))
+
+  // The fixture listing (approved, no papers) is asked for them once, with 14 days
+  assert.deepEqual(await run(0), { asked: 1, reminded: 0, paused: 0 })
+  assert.deepEqual(await run(0), { asked: 0, reminded: 0, paused: 0 })
+  const due = (await row()).papers_due_at
+  assert.ok(Math.abs(due.getTime() - new Date(at(14)).getTime()) < 1000)
+  assert.deepEqual(await titles(), ['Add the CR and OR for your listings'])
+  assert.match((await notificationsFor(db, U.owner))[0].link, /\/owner\/vehicles/)
+
+  // The owner can't move the deadline
+  await as(db, U.owner, () => db.query('UPDATE vehicles SET papers_due_at = NULL, daily_rate = 520 WHERE id = $1', [VEHICLE]))
+  assert.equal((await row()).papers_due_at.getTime(), due.getTime())
+
+  // Reminder 3 days before, once; still listed
+  assert.deepEqual(await run(12), { asked: 0, reminded: 1, paused: 0 })
+  assert.deepEqual(await run(12.5), { asked: 0, reminded: 0, paused: 0 })
+  assert.equal((await row()).status, 'approved')
+
+  // Past the deadline: hidden from search, with the reason the owner sees on "Fix"
+  assert.deepEqual(await run(14.1), { asked: 0, reminded: 0, paused: 1 })
+  const hidden = await row()
+  assert.equal(hidden.status, 'rejected')
+  assert.match(hidden.admin_notes, /CR and latest OR/)
+  assert.deepEqual(await titles(), ['Add the CR and OR for your listings', 'Papers due soon', 'Listings hidden until papers are added'])
+  assert.equal((await as(db, U.stranger, () => db.query('SELECT id FROM vehicles WHERE id = $1', [VEHICLE]))).rows.length, 0)
+
+  // A renter with a booking on it still sees the vehicle; other renters don't
+  await insertBooking(db, U.renter, { owner_id: U.owner, status: 'accepted_awaiting_payment' })
+  assert.equal((await as(db, U.renter, () => db.query('SELECT id FROM vehicles WHERE id = $1', [VEHICLE]))).rows.length, 1)
+  assert.equal((await as(db, U.unverified, () => db.query('SELECT id FROM vehicles WHERE id = $1', [VEHICLE]))).rows.length, 0)
+
+  // The owner adds the papers and sends it for review: the deadline is gone, an admin approves it again
+  const papers = await uploadVehiclePapers(db, U.owner, 'old')
+  await as(db, U.owner, () => db.query(
+    `UPDATE vehicles SET cr_url = $2, or_url = $3, town = 'Siquijor', status = 'pending_approval' WHERE id = $1`, [VEHICLE, papers.cr, papers.or]))
+  const fixed = await row()
+  assert.equal(fixed.status, 'pending_approval')
+  assert.equal(fixed.papers_due_at, null)
+  assert.deepEqual(await run(20), { asked: 0, reminded: 0, paused: 0 })
+})
+
+test('a listing given its papers before the deadline keeps no deadline and is not hidden', async () => {
+  const db = await fixtureDb()
+  await db.query('SELECT enforce_listing_papers()')
+  const papers = await uploadVehiclePapers(db, U.owner, 'early')
+  // Adding papers to a live listing sends it for review (00017) and clears the deadline
+  await as(db, U.owner, () => db.query(`UPDATE vehicles SET cr_url = $2, or_url = $3, town = 'Siquijor' WHERE id = $1`, [VEHICLE, papers.cr, papers.or]))
+  const r = (await db.query('SELECT status, papers_due_at FROM vehicles WHERE id = $1', [VEHICLE])).rows[0]
+  assert.equal(r.status, 'pending_approval')
+  assert.equal(r.papers_due_at, null)
+  const later = new Date(Date.now() + 30 * 86400_000).toISOString()
+  assert.deepEqual((await db.query('SELECT enforce_listing_papers($1) AS r', [later])).rows[0].r, { asked: 0, reminded: 0, paused: 0 })
+})
+
 // ── Tuktuk rides, paid to the driver (00020) ────────────────
 
 /** A ride request from the renter, as /renter/tuktuk sends it. */
