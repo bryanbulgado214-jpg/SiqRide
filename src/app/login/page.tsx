@@ -1,17 +1,26 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Button, Input } from "@/components/ui";
-import { useToast } from "@/components/ui";
 import { login } from "@/lib/auth/actions";
+import { safeNext } from "@/lib/safe-next";
 
+// useSearchParams() needs a Suspense boundary so the page can be prerendered.
 export default function LoginPage() {
+  return (
+    <Suspense>
+      <LoginForm />
+    </Suspense>
+  );
+}
+
+function LoginForm() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const { toast } = useToast();
-  const router = useRouter();
+  // Where to go after logging in, e.g. back to the vehicle a guest wanted to book.
+  const next = safeNext(useSearchParams().get("next"));
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -41,6 +50,7 @@ export default function LoginPage() {
         </div>
 
         <form className="space-y-4" onSubmit={handleSubmit}>
+          {next && <input type="hidden" name="next" value={next} />}
           <Input
             label="Email"
             name="email"
@@ -78,7 +88,10 @@ export default function LoginPage() {
 
         <p className="text-center text-sm text-muted">
           Don&apos;t have an account?{" "}
-          <Link href="/register" className="text-teal font-semibold">
+          <Link
+            href={next ? `/register/renter?next=${encodeURIComponent(next)}` : "/register"}
+            className="text-teal font-semibold"
+          >
             Create Account
           </Link>
         </p>

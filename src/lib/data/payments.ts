@@ -45,7 +45,7 @@ export async function createPayment(bookingId: string) {
   // TEMPORARY mock payment until the manual GCash/Maya proof flow exists.
   // The database function records the payment, marks the booking paid, opens
   // the conversation and notifies the owner in one transaction. It's disabled
-  // unless the database has app.allow_mock_payments = 'on' (see 00005 migration).
+  // unless app_settings has allow_mock_payments = 'on' (see 00007 migration).
   const { data: paymentId, error } = await supabase.rpc("confirm_mock_payment", {
     p_booking_id: bookingId,
   });

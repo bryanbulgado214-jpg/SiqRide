@@ -20,7 +20,10 @@ Scooter (and tuktuk) rental platform for tourists visiting Siquijor, Philippines
   - `guard_*` triggers restrict API users (`anon`/`authenticated`): allowed status transitions, immutable columns, server-set prices. Admins bypass them (they can override).
   - Writes that touch another user's data go through `SECURITY DEFINER` functions: `notify_user` (use `notify()` from `src/lib/notify.ts`, never insert into `notifications`) and `confirm_mock_payment`.
   - Postgres reuses an UPDATE policy's `USING` as its `WITH CHECK` when none is given, which blocks status changes. Always write an explicit `WITH CHECK`.
-- **Mock payments are off by default.** For local testing only: `ALTER DATABASE postgres SET app.allow_mock_payments = 'on';`
+- **Profiles are created by a trigger on `auth.users`** (`00006_profile_on_signup.sql`) from the `signUp()` metadata (`full_name`, `role`, `phone`). Don't insert profiles from the app: with email confirmation on there's no session yet.
+- **Setup:** README.md has the steps for a hosted Supabase project (`npm run db:bundle`, paste `supabase/setup.sql` into the SQL editor, `.env.local` from `.env.example`). No Docker on the dev machine, so no local Supabase.
+- **Guests read listings through `public_profiles`** (name and photo of approved owners and reviewers; `00008_guest_browsing.sql`). Never embed `profiles` in guest-visible queries: full profiles (email, phone) are only visible to the user, their booking counterparties and admins. The `vehicle-photos` bucket is public; the document buckets stay private.
+- **Mock payments are off by default.** For testing only, run in the SQL editor: `INSERT INTO app_settings (key, value) VALUES ('allow_mock_payments', 'on');` (`app_settings` is unreadable from the API; hosted Supabase does not allow `ALTER DATABASE ... SET` for custom settings).
 - **Database tests:** `npm run test:db` runs all migrations in PGlite (in-memory Postgres) and checks the security rules as real users. Add a test for every new policy or trigger.
 - Schema and policies: `supabase/migrations/`. Seed data: `supabase/seed.sql`.
 
@@ -30,12 +33,12 @@ Most tourists stay on the island for only a few days and won't install an app fo
 
 - **Primary entry point is a progressive web app (PWA).** Tourists scan a QR code (pier, resorts, rental stalls) and the app opens in their browser with nothing to install. They can still tap "Add to Home Screen." (PWA manifest/service worker: not added yet.)
 - **A native app is second, mainly for owners.** Because the app needs a server (server actions, SSR), it can't be bundled offline into Capacitor without a rewrite. Plan: Android owners use the installed PWA first; for the Play Store, wrap the PWA as a Trusted Web Activity; Capacitor loading the hosted site is the fallback. Decided December 2026 after evaluating Expo, Flutter and Capacitor (an earlier Vite + Capacitor spike is on the local branch `spike/vite-capacitor`, not pushed).
-- **Notifications:** iOS only supports web push for PWAs added to the home screen, so important booking updates (accepted, rejected, payment verified) should also go out by SMS or email.
+- **Notifications:** iOS only supports web push for PWAs added to the home screen, so important booking updates (accepted, rejected, payment verified) should also go out by SMS or email. In-app today (`00009_notifications.sql`): an **Alerts** tab with a live unread badge for every role (`useUnreadNotifications`, Supabase Realtime) plus a toast while the app is open; new messages notify the other person through a trigger (one unread notification per chat); open chats update live. Owners also get a badge on **Messages** (chats with unread messages); their Alerts badge counts everything else, and those chat notifications clear only when the chat is opened. Renters have no Messages tab, so their Alerts count messages too. Login/logout are server actions, so `AuthProvider` re-checks the session cookie on every page change; call `notificationsChanged()` after marking notifications read so the badges recount at once. Nothing reaches people while the app is closed yet (no email/SMS/web push). Any query on `notifications` must filter `user_id`: admins can read everyone's.
 
 ## User roles
 
 ### Tourist / renter
-- Can browse, search and filter scooters (location, dates, price) **without an account** (not implemented yet: `/renter/*` currently requires login)
+- Can browse, search and filter scooters (location, dates, price) **without an account**: `/`, `/renter`, search and vehicle pages are open to guests (`isGuestBrowsable` in `src/lib/safe-next.ts`, used by `src/proxy.ts`). "Book" sends guests to sign-up or login with `?next=` back to the vehicle and dates; always pass `next` through `safeNext()`. Search does not filter by dates or price yet
 - Must register and pass verification **when they tap "Book"**, not at first launch
 - Verification: driver's license (front, back, number, expiry), selfie match, profile details, emergency contact
 - Books scooters, uploads proof of payment, and leaves reviews after the rental
@@ -64,17 +67,19 @@ Most tourists stay on the island for only a few days and won't install an app fo
 - **Roadmap / tracker:** Google Sheet "SiqRide" (10-week roadmap): https://docs.google.com/spreadsheets/d/1Yc3lvD7ENgl7J-kwFkDNZHVQaDCQI8c1_xwTpag8hlA/edit
 - **Shared Drive folder:** https://drive.google.com/drive/folders/179ffnJ1XmsFhhRdeP0iLz-Hiu-GrF5V6 (logo, user roles diagram, wireframes)
 - **Designs:** Figma
+- **Supabase (dev):** project `siqride` in the "Officient CPS" org, Free plan, Singapore (`https://eetveftpqrfjkuviphba.supabase.co`). Email confirmation is off and mock payments are on, for testing only.
 
 ## Status (as of December 2026)
 
 - Roadmap weeks 1–2 done (scope, roles, journeys, research, low-fi wireframes); week 3 (design system, hi-fi UI) was in progress when the roadmap paused on June 30.
-- Separately, a first full build of the app (all three roles) was pushed on August 3, 2026. It has not been run against a real Supabase project yet as far as we know.
+- Separately, a first full build of the app (all three roles) was pushed on August 3, 2026. On December 9, 2026 it was run end to end against the hosted dev project (see "Where things live"): guest browsing → sign-up at "Book" → admin approvals → booking → owner accept → mock payment → chat → complete → review. Bugs found and fixed: admins landed on `/renter` after login, and nothing linked to the review form. The owner application and renter verification rows had to be created by hand in SQL (next step 2).
 - December 2026 review found RLS holes (self-verification, unchecked booking/payment inserts) and policies that blocked owner accept/complete. Fixed on branch `fix/rls-security`.
 
 ## Next steps
 
-1. Merge the RLS security fixes; set up a Supabase project and `.env.local` and run the app end to end
-2. Guest browsing: make search and vehicle pages public, with verification at "Book"
-3. Manual payment: GCash/Maya proof upload by the renter, verification by the owner; update booking states
-4. PWA manifest + service worker; SMS/email for key booking updates
-5. Update the roadmap for the web-first plan and new dates
+1. Merge PRs #1 (security) and #2 (build), then the `feat/supabase-setup` branch (hosted Supabase setup, guest browsing, login and review fixes)
+2. **Verification documents are never uploaded:** the register pages don't call `uploadVerificationDocs` / `uploadOwnerDocs` (so no `renter_verifications` or `owner_driver_applications` row is ever created), so no renter can get verified (and so can't book) and owner applications never reach admins. Fix together with the verification-at-"Book" flow and the missing fields (license back, number, expiry, emergency contact). Also: "Verify Now" on a vehicle page sends signed-in renters to `/register/renter`, which the proxy redirects to `/renter`
+3. Search: filter by dates (hide vehicles booked for them) and price
+4. Manual payment: GCash/Maya proof upload by the renter, verification by the owner; update booking states
+5. PWA manifest + service worker; SMS/email for key booking updates
+6. Update the roadmap for the web-first plan and new dates

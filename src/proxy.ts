@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
+import { isGuestBrowsable, safeNext } from "@/lib/safe-next";
 
 const PUBLIC_PATHS = ["/", "/login", "/register", "/forgot-password", "/help"];
 const PUBLIC_PREFIXES = ["/register/"];
@@ -40,7 +41,7 @@ export async function proxy(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const { pathname } = request.nextUrl;
+  const { pathname, search } = request.nextUrl;
 
   if (isPublic(pathname)) {
     if (user && (pathname === "/login" || pathname.startsWith("/register"))) {
@@ -57,16 +58,23 @@ export async function proxy(request: NextRequest) {
         driver: "/owner",
         admin: "/admin",
       };
-      return NextResponse.redirect(
-        new URL(homes[role] || "/renter", request.url)
-      );
+      // A signed-in renter sent to log in on the way to a booking goes on to it.
+      const next = safeNext(request.nextUrl.searchParams.get("next"));
+      const target =
+        role === "renter" && next?.startsWith("/renter") ? next : homes[role] || "/renter";
+      return NextResponse.redirect(new URL(target, request.url));
     }
+    return supabaseResponse;
+  }
+
+  // Tourists browse listings without an account; they sign up at "Book".
+  if (!user && isGuestBrowsable(pathname)) {
     return supabaseResponse;
   }
 
   if (!user) {
     const loginUrl = new URL("/login", request.url);
-    loginUrl.searchParams.set("next", pathname);
+    loginUrl.searchParams.set("next", pathname + search);
     return NextResponse.redirect(loginUrl);
   }
 

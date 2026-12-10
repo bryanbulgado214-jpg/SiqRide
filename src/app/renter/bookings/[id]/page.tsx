@@ -1,7 +1,9 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { TopBar, Card, StatusBadge, Avatar } from "@/components/ui";
 import { IconClock, IconMapPin, IconShield } from "@/components/icons";
 import { getBooking } from "@/lib/data/bookings";
+import { hasReview } from "@/lib/data/reviews";
 import { BookingCountdown } from "./countdown-section";
 import { CancelButton } from "./cancel-button";
 
@@ -19,6 +21,9 @@ export default async function BookingDetailPage({ params }: Props) {
     booking.status === "accepted_awaiting_payment";
 
   const showPlate = booking.status === "paid_confirmed" || booking.status === "completed";
+
+  // One review per completed booking (the database enforces both).
+  const canReview = booking.status === "completed" && !(await hasReview(id));
 
   return (
     <div className="max-w-[430px] mx-auto pb-24">
@@ -148,6 +153,15 @@ export default async function BookingDetailPage({ params }: Props) {
           >
             Proceed to Payment
           </a>
+        )}
+
+        {canReview && (
+          <Link
+            href={`/renter/bookings/${id}/review`}
+            className="block w-full bg-teal text-white text-center py-3 text-sm font-semibold rounded-xl hover:bg-teal-dark transition-colors"
+          >
+            Rate &amp; Review Your Ride
+          </Link>
         )}
       </div>
     </div>

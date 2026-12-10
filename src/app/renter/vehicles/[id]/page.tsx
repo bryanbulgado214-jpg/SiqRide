@@ -5,6 +5,7 @@ import { IconMapPin, IconShield } from "@/components/icons";
 import { getVehicle, getVehicleReviews } from "@/lib/data/vehicles";
 import { checkRenterVerified } from "@/lib/data/bookings";
 import { VerifyGate } from "./verify-gate";
+import { GuestBookGate } from "./guest-book-gate";
 
 interface Props {
   params: Promise<{ id: string }>;
@@ -19,12 +20,20 @@ export default async function VehicleDetailPage({ params, searchParams }: Props)
   if (!vehicle) notFound();
 
   const reviews = await getVehicleReviews(id);
-  const { verified } = await checkRenterVerified();
+  // status is null when nobody is signed in: guests can browse, and sign up at "Book".
+  const { verified, status } = await checkRenterVerified();
+  const signedIn = status !== null;
 
   const bookingParams = new URLSearchParams();
   bookingParams.set("vehicle_id", id);
   if (sp.pickup) bookingParams.set("pickup", sp.pickup);
   if (sp.return) bookingParams.set("return", sp.return);
+
+  // Where a guest comes back to after signing up or logging in.
+  const dateParams = new URLSearchParams();
+  if (sp.pickup) dateParams.set("pickup", sp.pickup);
+  if (sp.return) dateParams.set("return", sp.return);
+  const returnTo = `/renter/vehicles/${id}${dateParams.size ? `?${dateParams}` : ""}`;
 
   return (
     <div className="max-w-[430px] mx-auto pb-24">
@@ -166,7 +175,9 @@ export default async function VehicleDetailPage({ params, searchParams }: Props)
             </span>
             <span className="text-xs text-muted">/day</span>
           </div>
-          {verified ? (
+          {!signedIn ? (
+            <GuestBookGate returnTo={returnTo} />
+          ) : verified ? (
             <Link href={`/renter/bookings/new?${bookingParams.toString()}`}>
               <Button>Request to Book</Button>
             </Link>
