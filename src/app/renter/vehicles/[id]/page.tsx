@@ -5,7 +5,7 @@ import { IconMapPin, IconShield } from "@/components/icons";
 import { getVehicle, getVehicleReviews } from "@/lib/data/vehicles";
 import { checkRenterVerified } from "@/lib/data/bookings";
 import { getUnavailableDates } from "@/lib/data/availability";
-import { dateRange } from "@/lib/format-dates";
+import { dateRange, dayBefore, parseStay } from "@/lib/format-dates";
 import { VerifyGate } from "./verify-gate";
 import { GuestBookGate } from "./guest-book-gate";
 
@@ -25,6 +25,12 @@ export default async function VehicleDetailPage({ params, searchParams }: Props)
   // status is null when nobody is signed in: guests can browse, and sign up at "Book".
   const { verified, status } = await checkRenterVerified();
   const signedIn = status !== null;
+
+  // Dates from search: is it free for the whole stay? (Return day isn't used.)
+  const stay = parseStay(sp.pickup, sp.return);
+  const lastDay = stay ? dayBefore(stay.return) : null;
+  const clashes =
+    stay && lastDay ? unavailable.filter((r) => r.start_date <= lastDay && r.end_date >= stay.pickup) : [];
 
   const bookingParams = new URLSearchParams();
   bookingParams.set("vehicle_id", id);
@@ -114,6 +120,19 @@ export default async function VehicleDetailPage({ params, searchParams }: Props)
 
         <Card>
           <h3 className="text-sm font-semibold text-ink mb-2">Availability</h3>
+          {stay && lastDay && (
+            <p
+              className={`text-sm rounded-lg px-3 py-2 mb-2 ${
+                clashes.length ? "bg-amber-50 text-amber-800" : "bg-green-50 text-green-800"
+              }`}
+            >
+              {clashes.length
+                ? `Not free on some of your dates (${clashes
+                    .map((r) => dateRange(r.start_date, r.end_date))
+                    .join(", ")}). Pick other dates when you book.`
+                : `Free for ${dateRange(stay.pickup, lastDay)}: ₱${(vehicle.daily_rate * stay.days).toLocaleString()} for ${stay.days} day${stay.days === 1 ? "" : "s"}.`}
+            </p>
+          )}
           {unavailable.length === 0 ? (
             <p className="text-sm text-muted">Available any day. The owner confirms each request.</p>
           ) : (

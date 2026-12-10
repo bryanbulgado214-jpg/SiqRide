@@ -1,13 +1,20 @@
 "use server";
 
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
+import { parseStay } from "@/lib/format-dates";
 
 export interface VehicleSearchParams {
   location?: string;
   type?: string;
   pickupDate?: string;
   returnDate?: string;
+  /** Daily rate limits, in pesos */
+  minPrice?: number;
+  maxPrice?: number;
+  sort?: SearchSort;
 }
+
+export type SearchSort = "recommended" | "price_asc" | "price_desc" | "rating";
 
 type VehicleRow = Omit<VehicleWithOwner, "avg_vehicle_rating" | "review_count">;
 
@@ -61,6 +68,19 @@ export async function searchVehicles(
   if (params.type) {
     query = query.eq("type", params.type);
   }
+  if (params.minPrice && params.minPrice > 0) query = query.gte("daily_rate", params.minPrice);
+  if (params.maxPrice && params.maxPrice > 0) query = query.lte("daily_rate", params.maxPrice);
+
+  // With dates, leave out vehicles booked or blocked for them (00019)
+  const stay = parseStay(params.pickupDate, params.returnDate);
+  if (stay) {
+    const { data: taken } = await supabase.rpc("get_unavailable_vehicle_ids", {
+      p_pickup: stay.pickup,
+      p_return: stay.return,
+    });
+    const ids = ((taken as string[] | null) ?? []).filter((id) => /^[0-9a-f-]{36}$/i.test(id));
+    if (ids.length) query = query.not("id", "in", `(${ids.join(",")})`);
+  }
 
   const { data, error } = await query;
 
@@ -84,7 +104,7 @@ export async function searchVehicles(
     ratingMap.set(r.vehicle_id, entry);
   });
 
-  return rows.map((v) => {
+  const results = rows.map((v) => {
     const rating = ratingMap.get(v.id);
     return {
       ...v,
@@ -96,6 +116,21 @@ export async function searchVehicles(
       review_count: rating?.count ?? 0,
     };
   });
+
+  switch (params.sort) {
+    case "price_asc":
+      return results.sort((a, b) => a.daily_rate - b.daily_rate);
+    case "price_desc":
+      return results.sort((a, b) => b.daily_rate - a.daily_rate);
+    case "rating":
+      // Rated vehicles first, best first; more reviews break ties
+      return results.sort(
+        (a, b) =>
+          (b.avg_vehicle_rating ?? -1) - (a.avg_vehicle_rating ?? -1) || b.review_count - a.review_count
+      );
+    default:
+      return results; // newest listings first
+  }
 }
 
 export async function getVehicle(

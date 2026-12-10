@@ -1336,6 +1336,30 @@ test('every notification is queued for email; chats wait, and read, opted-out or
   await as(db, U.admin, async () => assert.equal((await db.query('SELECT 1 FROM email_outbox')).rows.length, 4))
 })
 
+// ── Search by dates (00019) ─────────────────────────────────
+
+test('search hides vehicles booked or blocked for the dates, for guests too', async () => {
+  const db = await fixtureDb()
+  const taken = async (from, to) =>
+    asGuest(db, async () => (await db.query('SELECT v FROM get_unavailable_vehicle_ids($1, $2) v', [isoDate(from), isoDate(to)])).rows.map((r) => r.v))
+
+  // A request the owner hasn't answered doesn't hide it
+  const b = await as(db, U.renter, () => insertBooking(db, U.renter, { pickup_date: isoDate(5), return_date: isoDate(8) }))
+  assert.deepEqual(await taken(5, 8), [])
+  // Once accepted, days 5–7 are taken; the return day (8) is free for the next renter
+  await as(db, U.owner, () => db.query(`UPDATE bookings SET status = 'accepted_awaiting_payment' WHERE id = $1`, [b.id]))
+  assert.deepEqual(await taken(4, 6), [VEHICLE])
+  assert.deepEqual(await taken(7, 9), [VEHICLE])
+  assert.deepEqual(await taken(8, 10), [])
+  assert.deepEqual(await taken(1, 5), [])
+  // An owner block includes its last day
+  await as(db, U.owner, () => db.query(`INSERT INTO vehicle_blocks (vehicle_id, owner_id, start_date, end_date, reason) VALUES ($1, $2, $3, $3, 'maintenance')`, [VEHICLE, U.owner, isoDate(12)]))
+  assert.deepEqual(await taken(10, 12), [])
+  assert.deepEqual(await taken(10, 13), [VEHICLE])
+  // Nonsense ranges hide nothing
+  assert.deepEqual(await taken(9, 5), [])
+})
+
 test('alert emails escape names, link into the app and say how to turn them off', async () => {
   const db = await fixtureDb()
   await db.query(`INSERT INTO app_settings (key, value) VALUES ('app_url', 'https://siqride.app/')`)
