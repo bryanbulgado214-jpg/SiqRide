@@ -8,9 +8,15 @@ import {
   IconDollar,
 } from "@/components/icons";
 import { getAdminDashboardStats } from "@/lib/data/admin";
+import { getCommissionBalances } from "@/lib/data/admin-commissions";
+import { getOpenFlagCount } from "@/lib/data/admin-flags";
 
 export default async function AdminDashboardPage() {
-  const stats = await getAdminDashboardStats();
+  const [stats, commissions, openFlags] = await Promise.all([
+    getAdminDashboardStats(),
+    getCommissionBalances(),
+    getOpenFlagCount(),
+  ]);
 
   const quickActions = [
     {
@@ -41,6 +47,18 @@ export default async function AdminDashboardPage() {
       label: "Payments",
       href: "/admin/payments",
       count: stats.totalPayments,
+      icon: IconDollar,
+    },
+    {
+      label: "Flags",
+      href: "/admin/flags",
+      count: openFlags, // no-shows and signs of off-app rentals
+      icon: IconShield,
+    },
+    {
+      label: "Commissions",
+      href: "/admin/commissions",
+      count: commissions.filter((c) => c.balance > 0).length, // owners with a balance due
       icon: IconDollar,
     },
   ];

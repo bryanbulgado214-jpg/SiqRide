@@ -18,6 +18,12 @@ export interface BookingWithDetails {
   decline_reason: string | null;
   request_expires_at: string;
   created_at: string;
+  /** Pay at pickup and no-shows (00013) */
+  license_checked_at: string | null;
+  no_show_by: "owner" | "renter" | null;
+  no_show_note: string | null;
+  renter_pickup_confirmed_at: string | null;
+  renter_returned_on: string | null;
   vehicle: {
     make: string;
     model: string;

@@ -89,6 +89,8 @@ async function fixtureDb() {
   await db.query('DELETE FROM notifications') // the pending verification above alerted the admin; start clean
   await db.query(`INSERT INTO owner_driver_applications (applicant_id, owner_role, status) VALUES ($1, 'owner', 'approved'), ($2, 'owner', 'pending'), ($3, 'driver', 'approved')`, [U.owner, U.pendingOwner, U.driver])
   await db.query(`INSERT INTO vehicles (id, owner_id, type, make, model, year, plate_number, daily_rate, location, status) VALUES ($1, $2, 'scooter', 'Honda', 'Click 125i', 2024, 'ABC 123', $3, 'Siquijor Port', 'approved')`, [VEHICLE, U.owner, VEHICLE_RATE])
+  // Where renters pay this owner (needed before accepting bookings, 00012)
+  await db.query(`INSERT INTO owner_payment_details (owner_id, gcash_number, gcash_name) VALUES ($1, '09171234567', 'Owner Santos')`, [U.owner])
   return db
 }
 
@@ -711,7 +713,7 @@ test('owner email and phone are only visible to renters who booked with them', a
 test('the vehicle-photos bucket is public and the document buckets stay private', async () => {
   const db = await migratedDb()
   const rows = (await db.query('SELECT id, public FROM storage.buckets ORDER BY id')).rows
-  assert.deepEqual(Object.fromEntries(rows.map((r) => [r.id, r.public])), { ids: false, licenses: false, selfies: false, 'vehicle-photos': true })
+  assert.deepEqual(Object.fromEntries(rows.map((r) => [r.id, r.public])), { ids: false, licenses: false, 'payment-proofs': false, selfies: false, 'vehicle-photos': true })
 })
 
 // ── Notifications (00009) ───────────────────────────────────
@@ -751,4 +753,238 @@ test('users can mark their own notifications read, and change nothing else', asy
   })
   const rows = (await db.query('SELECT user_id, title, read FROM notifications ORDER BY title')).rows
   assert.deepEqual(rows.map((r) => [r.title, r.read]), [['Booking accepted!', true], ['Other', false]])
+})
+
+// ── Manual payments and commission (00012) ──────────────────
+
+const notificationsFor = async (db, uid) =>
+  (await db.query('SELECT title, link FROM notifications WHERE user_id = $1 ORDER BY created_at', [uid])).rows
+
+test('each booking records SiqRide’s commission, from the setting at the time, and users can’t change it', async () => {
+  const db = await fixtureDb()
+  const first = await as(db, U.renter, () => insertBooking(db, U.renter, { commission_rate: 0, commission_amount: 0 }))
+  assert.equal(Number(first.total_amount), 2 * VEHICLE_RATE)
+  assert.deepEqual([Number(first.commission_rate), Number(first.commission_amount)], [0.1, 100]) // default 10%
+
+  await db.exec(`INSERT INTO app_settings (key, value) VALUES ('commission_percent', '12.5')`)
+  await db.query(`INSERT INTO renter_verifications (renter_id, status) VALUES ($1, 'approved')`, [U.stranger])
+  const second = await as(db, U.stranger, () => insertBooking(db, U.stranger, { pickup_date: isoDate(5), return_date: isoDate(6) }))
+  assert.deepEqual([Number(second.commission_rate), Number(second.commission_amount)], [0.125, 62.5])
+  assert.equal(Number((await db.query('SELECT commission_rate FROM bookings WHERE id = $1', [first.id])).rows[0].commission_rate), 0.1)
+
+  await as(db, U.owner, () =>
+    assert.rejects(db.query(`UPDATE bookings SET commission_amount = 0 WHERE id = $1`, [first.id]), /commission is set by SiqRide/),
+  )
+  await as(db, U.renter, () =>
+    assert.rejects(db.query(`UPDATE bookings SET commission_rate = 0 WHERE id = $1`, [first.id]), /commission is set by SiqRide/),
+  )
+})
+
+test('owners can accept without GCash/Maya (cash), and manage only their own payment details', async () => {
+  const db = await fixtureDb()
+  const b = await as(db, U.renter, () => insertBooking(db, U.renter))
+  await as(db, U.owner, async () => {
+    await db.query('DELETE FROM owner_payment_details WHERE owner_id = $1', [U.owner])
+    await db.query(`UPDATE bookings SET status = 'accepted_awaiting_payment' WHERE id = $1`, [b.id])
+    await assert.rejects(db.query(`INSERT INTO owner_payment_details (owner_id, gcash_number, gcash_name) VALUES ($1, '12345', 'Owner')`, [U.owner]), /check constraint/)
+    await assert.rejects(db.query(`INSERT INTO owner_payment_details (owner_id, maya_number) VALUES ($1, '09181234567')`, [U.owner]), /chk_maya_complete/)
+    await assert.rejects(db.query(`INSERT INTO owner_payment_details (owner_id, accepts_cash) VALUES ($1, false)`, [U.owner]), /chk_some_method/)
+    await db.query(`INSERT INTO owner_payment_details (owner_id, accepts_cash, maya_number, maya_name) VALUES ($1, false, '09181234567', 'Owner Santos')`, [U.owner])
+    await assert.rejects(db.query(`INSERT INTO owner_payment_details (owner_id, gcash_number, gcash_name) VALUES ($1, '09171111111', 'X')`, [U.driver]), /row-level security/)
+  })
+  await as(db, U.renter, async () => {
+    await assert.rejects(db.query(`INSERT INTO owner_payment_details (owner_id, gcash_number, gcash_name) VALUES ($1, '09171111111', 'Renter')`, [U.renter]), /row-level security/)
+    assert.equal((await db.query('SELECT * FROM owner_payment_details')).rows.length, 0)
+  })
+})
+
+test('the renter of a confirmed booking sees how to pay at pickup (cash only if the owner set nothing)', async () => {
+  const db = await fixtureDb()
+  const b = await as(db, U.renter, () => insertBooking(db, U.renter))
+  const details = (uid) => as(db, uid, async () => (await db.query('SELECT * FROM get_booking_payment_details($1)', [b.id])).rows)
+
+  assert.deepEqual(await details(U.renter), []) // not accepted yet
+  await as(db, U.owner, () => db.query(`UPDATE bookings SET status = 'accepted_awaiting_payment' WHERE id = $1`, [b.id]))
+  assert.deepEqual(await details(U.renter), [{ accepts_cash: true, gcash_number: '09171234567', gcash_name: 'Owner Santos', maya_number: null, maya_name: null }])
+  assert.equal((await details(U.owner)).length, 1)
+  assert.deepEqual(await details(U.stranger), [])
+
+  await db.query('DELETE FROM owner_payment_details')
+  assert.deepEqual(await details(U.renter), [{ accepts_cash: true, gcash_number: null, gcash_name: null, maya_number: null, maya_name: null }])
+})
+
+/** A confirmed booking whose pickup day is today, with the renter's license on file. */
+async function pickupToday(db) {
+  const paths = await uploadVerificationPhotos(db, U.renter)
+  await db.query(`UPDATE renter_verifications SET license_url = $2, license_number = 'N01-23-456789' WHERE renter_id = $1`, [U.renter, paths.front])
+  const b = await as(db, U.renter, () => insertBooking(db, U.renter, { pickup_date: isoDate(0), return_date: isoDate(2) }))
+  await as(db, U.owner, () => db.query(`UPDATE bookings SET status = 'accepted_awaiting_payment' WHERE id = $1`, [b.id]))
+  return b
+}
+
+const flags = async (db) => (await db.query('SELECT kind, booking_id FROM booking_flags ORDER BY created_at')).rows
+const bookingRow = async (db, bookingId) => (await db.query('SELECT * FROM bookings WHERE id = $1', [bookingId])).rows[0]
+
+test('accepting opens the chat; at pickup the owner checks the license, then records the payment', async () => {
+  const db = await fixtureDb()
+  const b = await pickupToday(db)
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM conversations WHERE booking_id = $1', [b.id])).rows[0].n, 1)
+  assert.ok((await bookingRow(db, b.id)).accepted_at)
+
+  // The owner sees the license as soon as the booking is confirmed
+  const lic = await as(db, U.owner, () => db.query('SELECT license_number FROM get_booking_renter_license($1)', [b.id]))
+  assert.deepEqual(lic.rows, [{ license_number: 'N01-23-456789' }])
+
+  await as(db, U.owner, async () => {
+    await assert.rejects(db.query(`SELECT record_pickup_payment($1, 'cash')`, [b.id]), /license first/)
+    await db.query('SELECT mark_license_checked($1)', [b.id])
+    await assert.rejects(db.query(`SELECT record_pickup_payment($1, 'card')`, [b.id]), /cash, GCash or Maya/)
+    await assert.rejects(db.query(`SELECT record_pickup_payment($1, 'gcash', 'x')`, [b.id]), /reference number/)
+  })
+  await as(db, U.renter, () => assert.rejects(db.query(`SELECT record_pickup_payment($1, 'cash')`, [b.id]), /Booking not found/))
+
+  await as(db, U.owner, () => db.query(`SELECT record_pickup_payment($1, 'cash', 'ignored for cash')`, [b.id]))
+  assert.equal(await status(db, 'bookings', b.id), 'paid_confirmed')
+  const pay = (await db.query('SELECT method, status, amount, reference_number, reviewed_by FROM payments WHERE booking_id = $1', [b.id])).rows[0]
+  assert.deepEqual({ ...pay, amount: Number(pay.amount) }, { method: 'cash', status: 'paid', amount: 2 * VEHICLE_RATE, reference_number: null, reviewed_by: U.owner })
+  assert.deepEqual((await notificationsFor(db, U.renter)).at(-1), { title: 'Enjoy your ride!', link: `/renter/bookings/${b.id}` })
+  await as(db, U.owner, () => assert.rejects(db.query(`SELECT record_pickup_payment($1, 'cash')`, [b.id]), /isn't waiting for payment/))
+})
+
+test('nobody records pickups, returns or no-shows by editing the booking directly', async () => {
+  const db = await fixtureDb()
+  const b = await pickupToday(db)
+  await as(db, U.renter, async () => {
+    await assert.rejects(db.query(`UPDATE bookings SET renter_pickup_confirmed_at = now() WHERE id = $1`, [b.id]), /Use the buttons/)
+    await assert.rejects(db.query(`UPDATE bookings SET status = 'cancelled', no_show_by = 'owner' WHERE id = $1`, [b.id]), /Use the buttons/)
+  })
+  // Owners can't update a confirmed booking at all (RLS matches no rows)
+  await as(db, U.owner, () => db.query(`UPDATE bookings SET accepted_at = NULL, commission_basis_booking_id = $1 WHERE id = $1`, [b.id]))
+  const row = await bookingRow(db, b.id)
+  assert.deepEqual([row.status, row.renter_pickup_confirmed_at, row.no_show_by, row.commission_basis_booking_id], ['accepted_awaiting_payment', null, null, null])
+  assert.ok(row.accepted_at)
+})
+
+test('a GCash or Maya reference can only be recorded once', async () => {
+  const db = await fixtureDb()
+  const b = await pickupToday(db)
+  await as(db, U.owner, async () => {
+    await db.query('SELECT mark_license_checked($1)', [b.id])
+    await db.query(`SELECT record_pickup_payment($1, 'gcash', '1234 567 890123')`, [b.id])
+  })
+  assert.equal((await db.query('SELECT reference_number FROM payments WHERE booking_id = $1', [b.id])).rows[0].reference_number, '1234567890123')
+
+  await db.query(`INSERT INTO renter_verifications (renter_id, status) VALUES ($1, 'approved')`, [U.stranger])
+  const other = await as(db, U.stranger, () => insertBooking(db, U.stranger, { pickup_date: isoDate(5), return_date: isoDate(6) }))
+  await as(db, U.owner, async () => {
+    await db.query(`UPDATE bookings SET status = 'accepted_awaiting_payment' WHERE id = $1`, [other.id])
+    await db.query('SELECT mark_license_checked($1)', [other.id])
+    await assert.rejects(db.query(`SELECT record_pickup_payment($1, 'gcash', '1234567890123')`, [other.id]), /already been used/)
+  })
+})
+
+test('a renter can report an owner no-show from the pickup date; it cancels the booking and alerts admins', async () => {
+  const db = await fixtureDb()
+  const early = await as(db, U.renter, () => insertBooking(db, U.renter, { pickup_date: isoDate(5), return_date: isoDate(6) }))
+  await as(db, U.owner, () => db.query(`UPDATE bookings SET status = 'accepted_awaiting_payment' WHERE id = $1`, [early.id]))
+  await as(db, U.renter, () => assert.rejects(db.query('SELECT report_no_show($1)', [early.id]), /from the pickup date/))
+
+  const b = await pickupToday(db)
+  await as(db, U.stranger, () => assert.rejects(db.query('SELECT report_no_show($1)', [b.id]), /Booking not found/))
+  await as(db, U.renter, () => db.query('SELECT report_no_show($1, $2)', [b.id, 'Waited an hour at the port']))
+  const row = await bookingRow(db, b.id)
+  assert.deepEqual([row.status, row.no_show_by, row.no_show_note], ['cancelled', 'owner', 'Waited an hour at the port'])
+  assert.deepEqual(await flags(db), [{ kind: 'owner_no_show', booking_id: b.id }])
+  assert.equal((await notificationsFor(db, U.admin)).at(-1).link, '/admin/flags')
+  assert.equal((await notificationsFor(db, U.owner)).at(-1).title, "Renter reported you didn't show up")
+
+  // The owner can't then claim the rental happened
+  await as(db, U.owner, () => assert.rejects(db.query(`SELECT record_pickup_payment($1, 'cash')`, [b.id]), /isn't waiting for payment/))
+  assert.equal(await status(db, 'vehicles', VEHICLE), 'approved') // one strike: listings stay up
+  // Flags are for admins only
+  await as(db, U.owner, async () => assert.equal((await db.query('SELECT * FROM booking_flags')).rows.length, 0))
+})
+
+test('a second owner no-show in 90 days pauses the owner’s listings until an admin re-approves them', async () => {
+  const db = await fixtureDb()
+  const first = await pickupToday(db)
+  await as(db, U.renter, () => db.query('SELECT report_no_show($1)', [first.id]))
+  await db.query(`INSERT INTO renter_verifications (renter_id, status) VALUES ($1, 'approved')`, [U.stranger])
+  const second = await as(db, U.stranger, () => insertBooking(db, U.stranger, { pickup_date: isoDate(0), return_date: isoDate(1) }))
+  await as(db, U.owner, () => db.query(`UPDATE bookings SET status = 'accepted_awaiting_payment' WHERE id = $1`, [second.id]))
+  await as(db, U.stranger, () => db.query('SELECT report_no_show($1)', [second.id]))
+  assert.equal(await status(db, 'vehicles', VEHICLE), 'pending_approval')
+  assert.equal((await notificationsFor(db, U.owner)).at(-1).title, 'Your listings are paused')
+  await as(db, U.owner, () => assert.rejects(db.query(`UPDATE vehicles SET status = 'approved' WHERE id = $1`, [VEHICLE]), /admin/i))
+})
+
+test('an owner can report a renter no-show, without strikes against the owner', async () => {
+  const db = await fixtureDb()
+  const b = await pickupToday(db)
+  await as(db, U.owner, () => db.query('SELECT report_no_show($1)', [b.id]))
+  assert.equal((await bookingRow(db, b.id)).no_show_by, 'renter')
+  assert.deepEqual((await flags(db)).map((f) => f.kind), ['renter_no_show'])
+  assert.equal((await notificationsFor(db, U.renter)).at(-1).title, 'Booking cancelled: no-show')
+})
+
+test('the renter confirms pickup and return; gaps with the owner’s records are flagged', async () => {
+  const db = await fixtureDb()
+  const b = await pickupToday(db)
+
+  // Renter has the scooter but the owner never recorded a payment
+  await as(db, U.renter, () => db.query('SELECT confirm_pickup_by_renter($1)', [b.id]))
+  assert.ok((await bookingRow(db, b.id)).renter_pickup_confirmed_at)
+  assert.deepEqual((await flags(db)).map((f) => f.kind), ['pickup_not_recorded'])
+  assert.equal((await notificationsFor(db, U.owner)).at(-1).title, 'Record the payment')
+  await as(db, U.renter, () => db.query('SELECT confirm_pickup_by_renter($1)', [b.id])) // twice: no second flag
+  assert.equal((await flags(db)).length, 1)
+
+  // Return: only after the rental starts, never in the future
+  await as(db, U.renter, () => assert.rejects(db.query('SELECT confirm_return_by_renter($1, $2)', [b.id, isoDate(0)]), /once the rental has started/))
+  await as(db, U.owner, async () => {
+    await db.query('SELECT mark_license_checked($1)', [b.id])
+    await db.query(`SELECT record_pickup_payment($1, 'cash')`, [b.id])
+  })
+  // Move the rental into the past (as if it ran from 6 to 4 days ago)
+  await db.query('UPDATE bookings SET pickup_date = $2, return_date = $3 WHERE id = $1', [b.id, isoDate(-6), isoDate(-4)])
+  await as(db, U.renter, async () => {
+    await assert.rejects(db.query('SELECT confirm_return_by_renter($1, $2)', [b.id, isoDate(1)]), /between the pickup date and today/)
+    await db.query('SELECT confirm_return_by_renter($1, $2)', [b.id, isoDate(-1)]) // kept it 3 more days
+    await assert.rejects(db.query('SELECT confirm_return_by_renter($1, $2)', [b.id, isoDate(-4)]), /already told us/)
+  })
+  assert.deepEqual((await flags(db)).map((f) => f.kind), ['pickup_not_recorded', 'returned_late'])
+  assert.match((await db.query(`SELECT details FROM booking_flags WHERE kind = 'returned_late'`)).rows[0].details, /3 days after/)
+})
+
+test('cancelling an accepted booking and rebooking the same owner for less keeps the original commission', async () => {
+  const db = await fixtureDb()
+  const long = await as(db, U.renter, () => insertBooking(db, U.renter, { pickup_date: isoDate(0), return_date: isoDate(5) }))
+  assert.equal(Number(long.commission_amount), 250) // 5 days × 500 × 10%
+  await as(db, U.owner, () => db.query(`UPDATE bookings SET status = 'accepted_awaiting_payment' WHERE id = $1`, [long.id]))
+  await as(db, U.renter, () => db.query(`UPDATE bookings SET status = 'cancelled' WHERE id = $1`, [long.id]))
+  assert.ok((await bookingRow(db, long.id)).cancelled_at)
+  assert.deepEqual((await flags(db)).map((f) => f.kind), ['cancelled_at_pickup'])
+
+  const short = await as(db, U.renter, () => insertBooking(db, U.renter, { pickup_date: isoDate(0), return_date: isoDate(2) }))
+  assert.equal(Number(short.total_amount), 1000)
+  assert.deepEqual([Number(short.commission_amount), short.commission_basis_booking_id], [250, long.id])
+  assert.deepEqual((await flags(db)).map((f) => f.kind), ['cancelled_at_pickup', 'rebooked_shorter'])
+
+  // A cancelled request the owner never accepted doesn't count
+  await db.query(`INSERT INTO renter_verifications (renter_id, status) VALUES ($1, 'approved')`, [U.stranger])
+  const req = await as(db, U.stranger, () => insertBooking(db, U.stranger, { pickup_date: isoDate(10), return_date: isoDate(15) }))
+  await as(db, U.stranger, () => db.query(`UPDATE bookings SET status = 'cancelled' WHERE id = $1`, [req.id]))
+  const again = await as(db, U.stranger, () => insertBooking(db, U.stranger, { pickup_date: isoDate(10), return_date: isoDate(11) }))
+  assert.deepEqual([Number(again.commission_amount), again.commission_basis_booking_id], [50, null])
+})
+
+test('admins record commission payments; owners see only their own and can’t add any', async () => {
+  const db = await fixtureDb()
+  await as(db, U.admin, () => db.query(`INSERT INTO commission_payments (owner_id, amount, method, reference) VALUES ($1, 150, 'GCash', 'ABC123')`, [U.owner]))
+  assert.equal((await db.query('SELECT recorded_by FROM commission_payments')).rows[0].recorded_by, U.admin)
+  await as(db, U.owner, async () => {
+    assert.equal((await db.query('SELECT amount FROM commission_payments')).rows.length, 1)
+    await assert.rejects(db.query(`INSERT INTO commission_payments (owner_id, amount) VALUES ($1, 9999)`, [U.owner]), /row-level security/)
+  })
+  await as(db, U.driver, async () => assert.equal((await db.query('SELECT * FROM commission_payments')).rows.length, 0))
 })

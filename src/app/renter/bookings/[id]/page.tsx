@@ -4,8 +4,20 @@ import { TopBar, Card, StatusBadge, Avatar } from "@/components/ui";
 import { IconClock, IconMapPin, IconShield } from "@/components/icons";
 import { getBooking } from "@/lib/data/bookings";
 import { hasReview } from "@/lib/data/reviews";
+import { getPayAtPickup } from "@/lib/data/pickup";
 import { BookingCountdown } from "./countdown-section";
 import { CancelButton } from "./cancel-button";
+import { PickupConfirm, ReturnConfirm } from "./pickup-actions";
+
+/** Today in Siquijor (UTC+8), as YYYY-MM-DD. */
+function manilaToday() {
+  return new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+}
+
+/** 09171234567 → 0917 123 4567 */
+function formatMobile(n: string) {
+  return n.replace(/^(\d{4})(\d{3})(\d{4})$/, "$1 $2 $3");
+}
 
 interface Props {
   params: Promise<{ id: string }>;
@@ -16,11 +28,19 @@ export default async function BookingDetailPage({ params }: Props) {
   const booking = await getBooking(id);
   if (!booking) notFound();
 
-  const canCancel =
-    booking.status === "pending_owner_response" ||
-    booking.status === "accepted_awaiting_payment";
+  const today = manilaToday();
+  const confirmed = booking.status === "accepted_awaiting_payment";
+  const started = booking.status === "paid_confirmed" || booking.status === "completed";
+  const payTo = confirmed ? await getPayAtPickup(id) : null;
 
-  const showPlate = booking.status === "paid_confirmed" || booking.status === "completed";
+  // Before pickup the renter can cancel; from the pickup date they confirm or report a no-show instead.
+  const canCancel =
+    booking.status === "pending_owner_response" || (confirmed && today < booking.pickup_date);
+  const askPickup = confirmed && today >= booking.pickup_date && !booking.renter_pickup_confirmed_at;
+  const askReturn =
+    started && !booking.renter_returned_on && (booking.status === "completed" || today >= booking.return_date);
+
+  const showPlate = confirmed || started;
 
   // One review per completed booking (the database enforces both).
   const canReview = booking.status === "completed" && !(await hasReview(id));
@@ -46,13 +66,72 @@ export default async function BookingDetailPage({ params }: Props) {
               Reason: {booking.decline_reason}
             </p>
           )}
-          {booking.status === "paid_confirmed" && (
+          {booking.no_show_by && (
+            <p className="text-sm text-red-500 mt-2">
+              {booking.no_show_by === "owner"
+                ? "You reported that the owner didn't show up. SiqRide has been told."
+                : "The owner reported that you didn't pick up the scooter. If that's wrong, contact SiqRide support."}
+            </p>
+          )}
+          {confirmed && booking.renter_pickup_confirmed_at && (
             <p className="text-sm text-ink mt-2 flex items-start gap-2">
-              <IconShield size={16} className="text-teal shrink-0 mt-0.5" />
-              Bring your driver&apos;s license: the owner checks it when you pick up the scooter.
+              <IconClock size={16} className="text-amber-600 shrink-0 mt-0.5" />
+              Thanks for confirming. We&apos;ve asked the owner to record your payment.
+            </p>
+          )}
+          {booking.status === "paid_confirmed" && (
+            <p className="text-sm text-ink mt-2">
+              Enjoy the ride! Return the scooter by{" "}
+              {new Date(booking.return_date).toLocaleDateString("en-PH", { month: "short", day: "numeric" })}.
             </p>
           )}
         </Card>
+
+        {confirmed && (
+          <Card>
+            <h4 className="text-sm font-semibold text-ink mb-1">Pay the owner at pickup</h4>
+            <p className="text-2xl font-bold text-teal">₱{booking.total_amount.toLocaleString()}</p>
+            <p className="text-sm text-muted mb-3">Nothing to pay now. Pay when you get the scooter.</p>
+            <ul className="space-y-2 text-sm">
+              {(payTo?.accepts_cash ?? true) && (
+                <li className="flex justify-between gap-3">
+                  <span className="text-ink font-medium">Cash</span>
+                  <span className="text-muted">Philippine pesos</span>
+                </li>
+              )}
+              {payTo?.gcash_number && (
+                <li className="flex justify-between gap-3">
+                  <span className="text-ink font-medium">GCash</span>
+                  <span className="text-muted text-right">
+                    <span className="font-mono text-ink">{formatMobile(payTo.gcash_number)}</span> · {payTo.gcash_name}
+                  </span>
+                </li>
+              )}
+              {payTo?.maya_number && (
+                <li className="flex justify-between gap-3">
+                  <span className="text-ink font-medium">Maya</span>
+                  <span className="text-muted text-right">
+                    <span className="font-mono text-ink">{formatMobile(payTo.maya_number)}</span> · {payTo.maya_name}
+                  </span>
+                </li>
+              )}
+            </ul>
+            <p className="text-sm text-ink mt-3 flex items-start gap-2">
+              <IconShield size={16} className="text-teal shrink-0 mt-0.5" />
+              Bring your driver&apos;s license: the owner checks it before handing over the scooter. Only pay once you
+              have the scooter. Arrange the time and place in{" "}
+              <Link href="/renter/messages" className="font-semibold text-teal">
+                Messages
+              </Link>
+              .
+            </p>
+          </Card>
+        )}
+
+        {askPickup && <PickupConfirm bookingId={id} />}
+        {askReturn && (
+          <ReturnConfirm bookingId={id} returnDate={booking.return_date} pickupDate={booking.pickup_date} today={today} />
+        )}
 
         {/* Vehicle info */}
         <Card>
@@ -74,7 +153,7 @@ export default async function BookingDetailPage({ params }: Props) {
               ) : (
                 <p className="text-xs text-muted mt-0.5 flex items-center gap-1">
                   <IconShield size={12} />
-                  Plate hidden until payment
+                  Plate shown once the owner confirms
                 </p>
               )}
             </div>
@@ -151,15 +230,6 @@ export default async function BookingDetailPage({ params }: Props) {
 
         {/* Actions */}
         {canCancel && <CancelButton bookingId={id} />}
-
-        {booking.status === "accepted_awaiting_payment" && (
-          <a
-            href={`/renter/bookings/${id}/payment`}
-            className="block w-full bg-teal text-white text-center py-3 text-sm font-semibold rounded-xl hover:bg-teal-dark transition-colors"
-          >
-            Proceed to Payment
-          </a>
-        )}
 
         {canReview && (
           <Link

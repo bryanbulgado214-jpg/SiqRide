@@ -20,10 +20,10 @@ npm run db:bundle        # writes supabase/setup.sql from supabase/migrations/
 
 In the dashboard open **SQL Editor → New query**, paste the whole of `supabase/setup.sql`, and click **Run**. It creates the tables, security rules, storage buckets and functions in one transaction (if anything fails, nothing is applied).
 
-For the mock payment button to work in development, also run:
+SiqRide's commission on each booking defaults to 10%. To change it (applies to new bookings only):
 
 ```sql
-INSERT INTO app_settings (key, value) VALUES ('allow_mock_payments', 'on')
+INSERT INTO app_settings (key, value) VALUES ('commission_percent', '10')
 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
 ```
 
@@ -67,7 +67,7 @@ Sign up in the app at `/register`: one renter, one owner. Then make yourself an 
 UPDATE profiles SET role = 'admin' WHERE email = 'you@example.com';
 ```
 
-Log in as the admin to approve the owner's application and listings.
+Log in as the admin to approve the owner's application and listings. Renters pay at pickup: owners accept cash by default and can add GCash or Maya under **Profile → Payment details**. To test the pickup steps (no-show, payment) the booking's pickup date must be today or earlier.
 
 ## Changing the database
 

@@ -289,6 +289,13 @@ export interface OwnerBooking {
   created_at: string;
   /** When the owner checked the renter's license at pickup (00011). */
   license_checked_at: string | null;
+  /** SiqRide's commission, fixed when the booking was made (00012). */
+  commission_rate: number;
+  commission_amount: number;
+  /** Pay at pickup and no-shows (00013) */
+  no_show_by: "owner" | "renter" | null;
+  no_show_note: string | null;
+  renter_pickup_confirmed_at: string | null;
   vehicle: { make: string; model: string; type: string } | null;
   renter: { full_name: string; avatar_url: string | null } | null;
 }
@@ -456,8 +463,8 @@ export async function acceptBooking(bookingId: string) {
   await notify(supabase, {
     user_id: booking.renter_id,
     title: "Booking accepted!",
-    body: "The owner accepted your booking. Please proceed to payment.",
-    link: `/renter/bookings/${bookingId}/payment`,
+    body: "Your scooter is confirmed. Pay the owner at pickup (bring your driver's license), and use Messages to arrange the time and place.",
+    link: `/renter/bookings/${bookingId}`,
   });
 
   return {};

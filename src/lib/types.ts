@@ -24,6 +24,7 @@ export type VehicleStatus =
 export type BookingStatus =
   | "pending_owner_response"
   | "accepted_awaiting_payment"
+  | "payment_submitted"
   | "paid_confirmed"
   | "completed"
   | "declined"
@@ -69,6 +70,7 @@ export const STATUS_TONE_MAP: Record<string, BadgeTone> = {
   pending_owner_response: "amber",
   pending_driver_response: "amber",
   accepted_awaiting_payment: "blue",
+  payment_submitted: "amber",
   paid_confirmed: "green",
   completed: "purple",
   refunded: "blue",
@@ -93,8 +95,9 @@ export const STATUS_LABEL_MAP: Record<string, string> = {
   unavailable: "Unavailable",
   pending_owner_response: "Awaiting owner",
   pending_driver_response: "Awaiting driver",
-  accepted_awaiting_payment: "Accepted · pay now",
-  paid_confirmed: "Paid · confirmed",
+  accepted_awaiting_payment: "Confirmed · pay at pickup",
+  payment_submitted: "Payment sent · awaiting owner",
+  paid_confirmed: "Rental under way",
   completed: "Completed",
   refunded: "Refunded",
 };

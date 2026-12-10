@@ -4,6 +4,12 @@ import { IconClock } from "@/components/icons";
 import { getOwnerBookingDetail, getPickupLicense } from "@/lib/data/owner";
 import { OwnerBookingActions } from "./actions";
 import { PickupCheck } from "./pickup-check";
+import { PickupPayment } from "./pickup-payment";
+
+/** Today in Siquijor (UTC+8), as YYYY-MM-DD. */
+function manilaToday() {
+  return new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+}
 
 interface Props {
   params: Promise<{ id: string }>;
@@ -13,8 +19,10 @@ export default async function OwnerBookingDetailPage({ params }: Props) {
   const { id } = await params;
   const booking = await getOwnerBookingDetail(id);
   if (!booking) notFound();
-  const pickupLicense =
-    booking.status === "paid_confirmed" ? await getPickupLicense(id) : null;
+  const confirmed = booking.status === "accepted_awaiting_payment";
+  const atPickup = confirmed || booking.status === "paid_confirmed";
+  const pickupLicense = atPickup ? await getPickupLicense(id) : null;
+  const commissionPercent = Math.round(Number(booking.commission_rate) * 1000) / 10;
 
   return (
     <div className="max-w-[430px] mx-auto pb-24">
@@ -36,6 +44,25 @@ export default async function OwnerBookingDetailPage({ params }: Props) {
                 <Countdown expiresAt={booking.request_expires_at} />
               </div>
             )}
+          {confirmed && (
+            <p className="text-sm text-muted mt-2">
+              Confirmed. Arrange the pickup in Messages. At pickup: check the renter&apos;s license, hand over the
+              scooter, take the payment and record it below.
+            </p>
+          )}
+          {confirmed && booking.renter_pickup_confirmed_at && (
+            <p className="text-sm text-amber-700 mt-2">
+              The renter says they have the scooter. Record their payment below.
+            </p>
+          )}
+          {booking.no_show_by && (
+            <p className="text-sm text-red-500 mt-2">
+              {booking.no_show_by === "renter"
+                ? "You reported that the renter didn't show up."
+                : "The renter reported that you didn't show up. SiqRide will contact you."}
+              {booking.no_show_note && <> &ldquo;{booking.no_show_note}&rdquo;</>}
+            </p>
+          )}
           {booking.decline_reason && (
             <p className="text-sm text-red-500 mt-2">
               Decline reason: {booking.decline_reason}
@@ -115,19 +142,32 @@ export default async function OwnerBookingDetailPage({ params }: Props) {
             </div>
             <hr className="border-brown/10" />
             <div className="flex justify-between font-bold">
-              <span className="text-ink">Total</span>
+              <span className="text-ink">Renter pays you</span>
               <span className="text-teal">
                 ₱{booking.total_amount.toLocaleString()}
               </span>
             </div>
+            <div className="flex justify-between text-xs">
+              <span className="text-muted">SiqRide commission ({commissionPercent}%), billed monthly</span>
+              <span className="text-muted">₱{Number(booking.commission_amount).toLocaleString()}</span>
+            </div>
           </div>
         </Card>
 
-        {booking.status === "paid_confirmed" && (
+        {atPickup && (
           <PickupCheck
             bookingId={id}
             license={pickupLicense}
             checkedAt={booking.license_checked_at}
+          />
+        )}
+
+        {confirmed && (
+          <PickupPayment
+            bookingId={id}
+            amount={booking.total_amount}
+            licenseChecked={Boolean(booking.license_checked_at)}
+            canReportNoShow={manilaToday() >= booking.pickup_date}
           />
         )}
 

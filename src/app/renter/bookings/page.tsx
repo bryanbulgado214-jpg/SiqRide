@@ -14,13 +14,13 @@ import { IconCalendar, IconClock } from "@/components/icons";
 import { getRenterBookings, BookingWithDetails } from "@/lib/data/bookings";
 
 const tabs = ["Rentals", "Tuktuk"] as const;
-const chips = ["All", "Pending", "To pay", "Confirmed", "Past"] as const;
+const chips = ["All", "Pending", "Upcoming", "Under way", "Past"] as const;
 
 const chipStatusMap: Record<string, string[]> = {
   All: [],
   Pending: ["pending_owner_response"],
-  "To pay": ["accepted_awaiting_payment"],
-  Confirmed: ["paid_confirmed"],
+  Upcoming: ["accepted_awaiting_payment", "payment_submitted"],
+  "Under way": ["paid_confirmed"],
   Past: ["completed", "cancelled", "expired", "declined"],
 };
 

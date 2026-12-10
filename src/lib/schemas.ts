@@ -10,7 +10,7 @@ export const OwnerApplicationStatusEnum = z.enum(["pending", "pending_approval",
 export const VehicleTypeEnum = z.enum(["scooter", "motorcycle", "car"]);
 export const VehicleStatusEnum = z.enum(["draft", "pending_approval", "approved", "rejected", "inactive", "unavailable"]);
 export const BookingStatusEnum = z.enum([
-  "pending_owner_response", "accepted_awaiting_payment", "paid_confirmed",
+  "pending_owner_response", "accepted_awaiting_payment", "payment_submitted", "paid_confirmed",
   "completed", "declined", "expired", "cancelled",
 ]);
 export const TuktukStatusEnum = z.enum([
@@ -18,7 +18,7 @@ export const TuktukStatusEnum = z.enum([
   "completed", "declined", "expired", "cancelled",
 ]);
 export const PaymentStatusEnum = z.enum(["pending", "paid", "failed", "refunded"]);
-export const PaymentMethodEnum = z.enum(["mock", "xendit", "paymongo"]);
+export const PaymentMethodEnum = z.enum(["mock", "xendit", "paymongo", "gcash", "maya"]);
 export const OwnerRoleTypeEnum = z.enum(["owner", "driver", "both"]);
 export const AuditActionEnum = z.enum([
   "approve_renter", "reject_renter",
