@@ -332,6 +332,7 @@ export interface PendingVehicle {
   plate_number: string;
   daily_rate: number;
   location: string;
+  town: string | null;
   status: string;
   created_at: string;
   description: string | null;

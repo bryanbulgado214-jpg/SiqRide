@@ -1,14 +1,20 @@
 import Link from "next/link";
 import Form from "next/form";
-import { TopBar, Card, Badge, VehicleImg, EmptyState, Button } from "@/components/ui";
-import { IconMapPin, IconStar, IconSearch } from "@/components/icons";
+import { TopBar, EmptyState, Button } from "@/components/ui";
+import { IconSearch } from "@/components/icons";
 import { searchVehicles } from "@/lib/data/vehicles";
+import { isTown } from "@/lib/siquijor";
+import { ResultCard } from "@/components/search/result-card";
+import { MapResults } from "@/components/search/map-results";
 import { dateRange, dayBefore, parseStay, shortDate } from "@/lib/format-dates";
 import { PRICE_CAPS, SORTS, isSort } from "@/lib/search-options";
 
 interface Props {
   searchParams: Promise<{
+    town?: string;
+    /** Free text, from links made before towns (00021) */
     location?: string;
+    view?: string;
     type?: string;
     pickup?: string;
     return?: string;
@@ -24,8 +30,11 @@ export default async function SearchResultsPage({ searchParams }: Props) {
   const stay = parseStay(params.pickup, params.return);
   const max = Number(params.max) > 0 ? Number(params.max) : undefined;
   const sort = isSort(params.sort) ? params.sort : "recommended";
+  const town = isTown(params.town) ? params.town : undefined;
+  const view = params.view === "map" ? "map" : "list";
 
   const vehicles = await searchVehicles({
+    town,
     location: params.location,
     type: params.type,
     pickupDate: stay?.pickup,
@@ -41,10 +50,18 @@ export default async function SearchResultsPage({ searchParams }: Props) {
   const current = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v) current.set(k, v);
 
+  // The List / Map switch keeps everything else
+  const withView = (v: "list" | "map") => {
+    const p = new URLSearchParams(current);
+    if (v === "map") p.set("view", "map");
+    else p.delete("view");
+    return `/renter/search/results?${p.toString()}`;
+  };
+
   const summary = [
     stay ? `${dateRange(stay.pickup, dayBefore(stay.return))} · ${stay.days} day${stay.days === 1 ? "" : "s"}` : "Any dates",
     params.type ? TYPE_LABEL[params.type] : null,
-    params.location ? `near “${params.location}”` : null,
+    town ? `in ${town}` : params.location ? `near “${params.location}”` : null,
     max ? `up to ₱${max.toLocaleString()}/day` : null,
   ].filter(Boolean);
 
@@ -65,9 +82,23 @@ export default async function SearchResultsPage({ searchParams }: Props) {
           </p>
         )}
 
+        <div className="flex bg-sand-dark rounded-xl p-1 text-sm font-semibold" role="tablist" aria-label="Show results as">
+          {(["list", "map"] as const).map((v) => (
+            <Link
+              key={v}
+              href={withView(v)}
+              role="tab"
+              aria-selected={view === v}
+              className={`flex-1 text-center py-1.5 rounded-lg ${view === v ? "bg-white text-ink shadow-sm" : "text-muted"}`}
+            >
+              {v === "list" ? "List" : "Map"}
+            </Link>
+          ))}
+        </div>
+
         {/* Sort and price: submitting keeps the other filters */}
         <Form action="/renter/search/results" className="flex gap-2">
-          {(["location", "type", "pickup", "return"] as const).map((k) =>
+          {(["town", "location", "type", "pickup", "return", "view"] as const).map((k) =>
             params[k] ? <input key={k} type="hidden" name={k} value={params[k]} /> : null
           )}
           <select
@@ -104,12 +135,14 @@ export default async function SearchResultsPage({ searchParams }: Props) {
           <EmptyState
             icon={<IconSearch size={40} />}
             title={
-              stay && !max && !params.type && !params.location ? "Nothing free for those dates" : "No vehicles match"
+              stay && !max && !params.type && !town && !params.location
+                ? "Nothing free for those dates"
+                : "No vehicles match"
             }
             description={
               stay
-                ? "Try other dates, a higher price or another area. Owners add vehicles all the time."
-                : "Try adjusting your search filters or location."
+                ? "Try other dates, a higher price or another town. Owners add vehicles all the time."
+                : "Try another town, type or price."
             }
             action={
               <Link href={`/renter/search?${current.toString()}`}>
@@ -117,58 +150,10 @@ export default async function SearchResultsPage({ searchParams }: Props) {
               </Link>
             }
           />
+        ) : view === "map" ? (
+          <MapResults vehicles={vehicles} days={stay?.days ?? null} dateParams={dateParams} />
         ) : (
-          vehicles.map((v) => (
-            <Link key={v.id} href={`/renter/vehicles/${v.id}${dateParams ? `?${dateParams}` : ""}`}>
-              <Card padding={false} className="overflow-hidden mb-3">
-                <div className="h-40">
-                  <VehicleImg src={v.photos[0]?.photo_url ?? null} alt={`${v.make} ${v.model}`} />
-                </div>
-                <div className="p-4 space-y-2">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <h3 className="font-semibold text-ink">
-                        {v.make} {v.model}
-                      </h3>
-                      <div className="flex items-center gap-1 text-xs text-muted mt-0.5">
-                        <IconMapPin size={12} />
-                        {v.location}
-                      </div>
-                      {v.owner?.business_name && (
-                        <p className="text-xs text-muted mt-0.5">{v.owner.business_name}</p>
-                      )}
-                    </div>
-                    <Badge tone="green">{stay ? "Free on your dates" : "Available"}</Badge>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1">
-                      {v.avg_vehicle_rating !== null ? (
-                        <>
-                          <IconStar size={14} className="text-gold fill-gold" />
-                          <span className="text-sm font-medium">{v.avg_vehicle_rating}</span>
-                          <span className="text-xs text-muted">({v.review_count})</span>
-                        </>
-                      ) : (
-                        <span className="text-xs text-muted">No reviews</span>
-                      )}
-                    </div>
-                    <div className="text-right">
-                      <p className="text-teal font-bold">
-                        ₱{v.daily_rate.toLocaleString()}
-                        <span className="text-xs font-normal text-muted">/day</span>
-                      </p>
-                      {stay && (
-                        <p className="text-xs text-muted">
-                          ₱{(v.daily_rate * stay.days).toLocaleString()} for {stay.days} day
-                          {stay.days === 1 ? "" : "s"}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </Card>
-            </Link>
-          ))
+          vehicles.map((v) => <ResultCard key={v.id} v={v} days={stay?.days ?? null} dateParams={dateParams} />)
         )}
       </div>
     </div>

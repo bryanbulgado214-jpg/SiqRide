@@ -33,6 +33,7 @@ export default async function NewVehiclePage({ searchParams }: { searchParams: P
                   model: source.model,
                   year: String(source.year),
                   dailyRate: String(source.daily_rate),
+                  town: source.town ?? "",
                   location: source.location,
                   description: source.description ?? "",
                 }

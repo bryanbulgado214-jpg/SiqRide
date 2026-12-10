@@ -4,6 +4,9 @@ import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import { parseStay } from "@/lib/format-dates";
 
 export interface VehicleSearchParams {
+  /** One of the six towns (00021) */
+  town?: string;
+  /** Free text, for older links */
   location?: string;
   type?: string;
   pickupDate?: string;
@@ -27,6 +30,7 @@ export interface VehicleWithOwner {
   plate_number: string;
   daily_rate: number;
   location: string;
+  town: string | null;
   description: string | null;
   status: string;
   owner_id: string;
@@ -61,6 +65,7 @@ export async function searchVehicles(
     .eq("status", "approved")
     .order("created_at", { ascending: false });
 
+  if (params.town) query = query.eq("town", params.town);
   if (params.location) {
     query = query.ilike("location", `%${params.location}%`);
   }

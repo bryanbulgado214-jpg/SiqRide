@@ -432,7 +432,7 @@ test('an unapproved owner cannot list a vehicle', async () => {
   const db = await fixtureDb()
   await as(db, U.pendingOwner, () =>
     assert.rejects(
-      db.query(`INSERT INTO vehicles (owner_id, type, make, model, year, plate_number, daily_rate, location, status) VALUES ($1, 'scooter', 'Yamaha', 'Mio', 2023, 'X', 300, 'Lazi', 'pending_approval')`, [U.pendingOwner]),
+      db.query(`INSERT INTO vehicles (owner_id, type, make, model, year, plate_number, daily_rate, location, town, status) VALUES ($1, 'scooter', 'Yamaha', 'Mio', 2023, 'X', 300, 'Lazi', 'Lazi', 'pending_approval')`, [U.pendingOwner]),
       /awaiting admin approval/,
     ),
   )
@@ -442,11 +442,11 @@ test('an owner cannot approve their own listing', async () => {
   const db = await fixtureDb()
   await as(db, U.owner, async () => {
     await assert.rejects(
-      db.query(`INSERT INTO vehicles (owner_id, type, make, model, year, plate_number, daily_rate, location, status) VALUES ($1, 'scooter', 'Yamaha', 'Mio', 2023, 'X', 300, 'Lazi', 'approved')`, [U.owner]),
+      db.query(`INSERT INTO vehicles (owner_id, type, make, model, year, plate_number, daily_rate, location, town, status) VALUES ($1, 'scooter', 'Yamaha', 'Mio', 2023, 'X', 300, 'Lazi', 'Lazi', 'approved')`, [U.owner]),
       /must be reviewed by an admin/,
     )
     const papers = await uploadVehiclePapers(db, U.owner)
-    const v = (await db.query(`INSERT INTO vehicles (owner_id, type, make, model, year, plate_number, daily_rate, location, status, cr_url, or_url) VALUES ($1, 'scooter', 'Yamaha', 'Mio', 2023, 'X', 300, 'Lazi', 'pending_approval', $2, $3) RETURNING id`, [U.owner, papers.cr, papers.or])).rows[0]
+    const v = (await db.query(`INSERT INTO vehicles (owner_id, type, make, model, year, plate_number, daily_rate, location, town, status, cr_url, or_url) VALUES ($1, 'scooter', 'Yamaha', 'Mio', 2023, 'X', 300, 'Lazi', 'Lazi', 'pending_approval', $2, $3) RETURNING id`, [U.owner, papers.cr, papers.or])).rows[0]
     await assert.rejects(db.query(`UPDATE vehicles SET status = 'approved' WHERE id = $1`, [v.id]), /needs an admin/)
   })
 })
@@ -1236,7 +1236,7 @@ test('a rental business applies with its registration and permit, and renters se
   await as(db, shop, async () => {
     for (const plate of ['111 AAA', '222 BBB']) {
       const p = await uploadVehiclePapers(db, shop)
-      fleet.push((await db.query(`INSERT INTO vehicles (owner_id, type, make, model, year, plate_number, daily_rate, location, status, cr_url, or_url) VALUES ($1, 'scooter', 'Honda', 'Beat', 2023, $2, 350, 'San Juan', 'pending_approval', $3, $4) RETURNING id`, [shop, plate, p.cr, p.or])).rows[0].id)
+      fleet.push((await db.query(`INSERT INTO vehicles (owner_id, type, make, model, year, plate_number, daily_rate, location, town, status, cr_url, or_url) VALUES ($1, 'scooter', 'Honda', 'Beat', 2023, $2, 350, 'San Juan', 'San Juan', 'pending_approval', $3, $4) RETURNING id`, [shop, plate, p.cr, p.or])).rows[0].id)
     }
   })
   await as(db, U.admin, () => db.query(`UPDATE vehicles SET status = 'approved' WHERE id = ANY($1)`, [fleet]))
@@ -1249,7 +1249,7 @@ test('a rental business applies with its registration and permit, and renters se
 test('every listed vehicle needs its own CR and OR, a plate not already listed, and re-review when they change', async () => {
   const db = await fixtureDb()
   const insert = (row) => {
-    const full = { owner_id: U.owner, type: 'scooter', make: 'Yamaha', model: 'Mio', year: 2023, plate_number: 'NEW 1', daily_rate: 300, location: 'Lazi', status: 'pending_approval', ...row }
+    const full = { owner_id: U.owner, type: 'scooter', make: 'Yamaha', model: 'Mio', year: 2023, plate_number: 'NEW 1', daily_rate: 300, location: 'Lazi', town: 'Lazi', status: 'pending_approval', ...row }
     const cols = Object.keys(full)
     return db.query(`INSERT INTO vehicles (${cols.join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING *`, Object.values(full))
   }
@@ -1334,6 +1334,42 @@ test('every notification is queued for email; chats wait, and read, opted-out or
   })
   assert.equal((await db.query('SELECT email_alerts FROM profiles WHERE id = $1', [U.owner])).rows[0].email_alerts, false)
   await as(db, U.admin, async () => assert.equal((await db.query('SELECT 1 FROM email_outbox')).rows.length, 4))
+})
+
+// ── Vehicle towns (00021) ───────────────────────────────────
+
+test('listings need one of the six towns, and existing ones were given theirs', async () => {
+  const db = await fixtureDb()
+  // The fixture listing ("Siquijor Port") was there before 00021: no town yet, still listed
+  assert.equal((await db.query('SELECT town FROM vehicles WHERE id = $1', [VEHICLE])).rows[0].town, null)
+
+  // How 00021 filled in existing listings (run again on sample locations)
+  const guess = async (location) => (await db.query(
+    `SELECT CASE
+       WHEN $1 ~* 'larena' THEN 'Larena' WHEN $1 ~* 'villanueva' THEN 'Enrique Villanueva'
+       WHEN $1 ~* '\\mmaria\\M' AND $1 !~* 'santa\\s+maria' THEN 'Maria' WHEN $1 ~* '\\mlazi\\M' THEN 'Lazi'
+       WHEN $1 ~* 'san\\s*juan' THEN 'San Juan' END AS town`, [location])).rows[0].town
+  assert.equal(await guess('Lazi, Siquijor'), 'Lazi')
+  assert.equal(await guess('Brgy. Poblacion, E. Villanueva'), 'Enrique Villanueva')
+  assert.equal(await guess('Sanjuan beach road'), 'San Juan')
+  assert.equal(await guess('Santa Maria St, Siquijor'), null) // a street name, not the town
+
+  const papers = await uploadVehiclePapers(db, U.owner, 'town')
+  const insert = (town) => as(db, U.owner, () => db.query(
+    `INSERT INTO vehicles (owner_id, type, make, model, year, plate_number, daily_rate, location, town, status, cr_url, or_url)
+     VALUES ($1, 'scooter', 'Honda', 'Beat', 2024, 'TWN 1', 300, 'Near the port', $2, 'pending_approval', $3, $4) RETURNING id`,
+    [U.owner, town, papers.cr, papers.or]))
+  await assert.rejects(insert(null), /Choose the town/)
+  await assert.rejects(insert('Dumaguete'), /check/i) // not on Siquijor
+  const id = (await insert('Larena')).rows[0].id
+
+  // A town can't be removed once set; older listings without one can still be edited
+  await as(db, U.owner, async () => {
+    await assert.rejects(db.query(`UPDATE vehicles SET town = NULL WHERE id = $1`, [id]), /Choose the town/)
+    await db.query(`UPDATE vehicles SET daily_rate = 460 WHERE id = $1`, [VEHICLE])
+    await db.query(`UPDATE vehicles SET town = 'Siquijor' WHERE id = $1`, [VEHICLE])
+  })
+  assert.equal((await db.query('SELECT town, daily_rate FROM vehicles WHERE id = $1', [VEHICLE])).rows[0].town, 'Siquijor')
 })
 
 // ── Tuktuk rides, paid to the driver (00020) ────────────────

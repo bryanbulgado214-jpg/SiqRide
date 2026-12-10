@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { TOWNS } from "@/lib/siquijor";
 import { useRouter } from "next/navigation";
 import { Button, Field, Input, Select, UploadTile, useToast } from "@/components/ui";
 import { submitOwnerApplication } from "@/lib/data/owner-application";
@@ -17,7 +18,6 @@ const ID_TYPES = [
   ["other", "Other government ID"],
 ] as const;
 
-const TOWNS = ["Siquijor", "Larena", "Enrique Villanueva", "Maria", "Lazi", "San Juan"];
 
 const REG_TYPES = [
   ["dti", "DTI (sole proprietor)"],

@@ -1,5 +1,6 @@
 import { TopBar, Card, Badge, EmptyState, VehicleImg } from "@/components/ui";
 import { IconCar } from "@/components/icons";
+import { vehiclePlace } from "@/lib/siquijor";
 import { getPendingVehicles, approveVehicle, rejectVehicle } from "@/lib/data/admin";
 import { AdminApproveReject } from "@/components/admin-action";
 import { DocPhoto } from "@/components/doc-photo";
@@ -38,7 +39,7 @@ export default async function VehicleApprovalsPage() {
                       {` · ${v.owner_live_vehicles} live`}
                     </p>
                     <p className="text-xs text-muted">
-                      {v.location} · ₱{v.daily_rate.toLocaleString()}/day
+                      {vehiclePlace(v)} · ₱{v.daily_rate.toLocaleString()}/day
                     </p>
                   </div>
                   <Badge tone="amber">Pending</Badge>

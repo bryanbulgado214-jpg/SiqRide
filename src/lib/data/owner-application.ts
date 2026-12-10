@@ -1,6 +1,7 @@
 "use server";
 
 import { z } from "zod";
+import { TOWNS } from "@/lib/siquijor";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
 
 // Owner/driver applications (00016). The photos are uploaded from the browser
@@ -57,7 +58,6 @@ export async function getMyApplication(): Promise<MyApplication | null> {
 }
 
 const ID_TYPES = ["drivers_license", "philsys", "passport", "umid", "postal", "voters", "prc", "other"] as const;
-const TOWNS = ["Siquijor", "Larena", "Enrique Villanueva", "Maria", "Lazi", "San Juan"] as const;
 
 const schema = z
   .object({

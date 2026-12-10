@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useState } from "react";
+import { TOWNS, isTown } from "@/lib/siquijor";
 import { useRouter, useSearchParams } from "next/navigation";
 import { TopBar, Input, Select, Button } from "@/components/ui";
 import { dayAfter, manilaToday, parseStay } from "@/lib/format-dates";
@@ -19,7 +20,7 @@ export default function RenterSearchPage() {
 function SearchForm() {
   const router = useRouter();
   const sp = useSearchParams();
-  const [location, setLocation] = useState(sp.get("location") ?? "");
+  const [town, setTown] = useState(isTown(sp.get("town")) ? sp.get("town")! : "");
   const [vehicleType, setVehicleType] = useState(sp.get("type") ?? "");
   const [pickupDate, setPickupDate] = useState(sp.get("pickup") ?? "");
   const [returnDate, setReturnDate] = useState(sp.get("return") ?? "");
@@ -43,13 +44,15 @@ function SearchForm() {
       }
     }
     const params = new URLSearchParams();
-    if (location.trim()) params.set("location", location.trim());
+    if (town) params.set("town", town);
     if (vehicleType) params.set("type", vehicleType);
     if (pickupDate) params.set("pickup", pickupDate);
     if (returnDate) params.set("return", returnDate);
     if (maxPrice) params.set("max", maxPrice);
-    const sort = sp.get("sort");
-    if (sort) params.set("sort", sort);
+    for (const k of ["sort", "view"]) {
+      const v = sp.get(k);
+      if (v) params.set(k, v);
+    }
     router.push(`/renter/search/results?${params.toString()}`);
   }
 
@@ -77,12 +80,14 @@ function SearchForm() {
           <p className="text-xs text-muted -mt-2">
             With dates, we only show vehicles that are free for your whole stay.
           </p>
-          <Input
-            label="Location"
-            placeholder="Where in Siquijor? e.g. San Juan"
-            value={location}
-            onChange={(e) => setLocation(e.target.value)}
-          />
+          <Select label="Town" value={town} onChange={(e) => setTown(e.target.value)}>
+            <option value="">Anywhere on the island</option>
+            {TOWNS.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </Select>
           <Select label="Vehicle Type" value={vehicleType} onChange={(e) => setVehicleType(e.target.value)}>
             <option value="">All types</option>
             <option value="scooter">Scooter</option>

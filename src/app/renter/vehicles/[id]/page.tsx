@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { vehiclePlace } from "@/lib/siquijor";
 import { TopBar, Card, Badge, Button, Stars, VehicleImg, Avatar } from "@/components/ui";
 import { IconMapPin, IconShield } from "@/components/icons";
 import { getVehicle, getVehicleReviews } from "@/lib/data/vehicles";
@@ -65,7 +66,7 @@ export default async function VehicleDetailPage({ params, searchParams }: Props)
           </div>
           <div className="flex items-center gap-1 text-sm text-muted mt-1">
             <IconMapPin size={14} />
-            {vehicle.location}
+            {vehiclePlace(vehicle)}
           </div>
         </div>
 

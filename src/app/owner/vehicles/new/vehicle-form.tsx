@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Input, Select, Textarea, Button, Field, UploadTile, useToast } from "@/components/ui";
 import { createVehicle } from "@/lib/data/owner";
 import { uploadPrivatePhoto } from "@/lib/upload-photo";
+import { TOWNS } from "@/lib/siquijor";
 
 interface Defaults {
   type: string;
@@ -12,6 +13,7 @@ interface Defaults {
   model: string;
   year: string;
   dailyRate: string;
+  town: string;
   location: string;
   description: string;
 }
@@ -60,6 +62,7 @@ export function VehicleForm({ userId, defaults }: { userId: string; defaults: De
         year: text("year"),
         plateNumber: text("plate_number"),
         dailyRate: text("daily_rate"),
+        town: text("town"),
         location: text("location"),
         description: text("description"),
         photoPaths,
@@ -109,11 +112,21 @@ export function VehicleForm({ userId, defaults }: { userId: string; defaults: De
         placeholder="500"
         required
       />
+      <Select label="Town" name="town" defaultValue={defaults?.town ?? ""} required>
+        <option value="" disabled>
+          Where renters pick it up
+        </option>
+        {TOWNS.map((t) => (
+          <option key={t} value={t}>
+            {t}
+          </option>
+        ))}
+      </Select>
       <Input
-        label="Location"
+        label="Area or landmark"
         name="location"
         defaultValue={defaults?.location}
-        placeholder="San Juan, Siquijor"
+        placeholder="e.g. Near the port, Poblacion"
         required
       />
       <Textarea

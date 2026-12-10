@@ -1,6 +1,7 @@
 "use server";
 
 import { z } from "zod";
+import { TOWNS, isTown } from "@/lib/siquijor";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import { notify } from "@/lib/notify";
 
@@ -73,6 +74,8 @@ export interface OwnerVehicle {
   plate_number: string;
   daily_rate: number;
   location: string;
+  /** One of the six towns (00021); null on listings from before it */
+  town: string | null;
   description: string | null;
   status: string;
   created_at: string;
@@ -141,7 +144,8 @@ const vehicleSchema = z.object({
   year: z.coerce.number().int().min(1990, "Check the year").max(new Date().getFullYear() + 1, "Check the year"),
   plateNumber: z.string().trim().min(2, "Enter the plate number").max(20),
   dailyRate: z.coerce.number().positive("Enter the daily rate").max(100000),
-  location: z.string().trim().min(2, "Enter where the vehicle is").max(100),
+  town: z.enum(TOWNS, { message: "Choose the town where renters pick it up" }),
+  location: z.string().trim().min(2, "Add the area or a landmark").max(100),
   description: z.string().trim().max(1000).optional(),
 });
 
@@ -152,6 +156,7 @@ export interface NewVehicleInput {
   year: number | string;
   plateNumber: string;
   dailyRate: number | string;
+  town: string;
   location: string;
   description?: string;
   /** Paths uploaded from the browser (uploadPrivatePhoto) */
@@ -200,6 +205,7 @@ export async function createVehicle(input: NewVehicleInput): Promise<{ vehicleId
       year: v.year,
       plate_number: v.plateNumber,
       daily_rate: v.dailyRate,
+      town: v.town,
       location: v.location,
       description: v.description || null,
       cr_url: input.crPath,
@@ -246,6 +252,12 @@ export async function updateVehicle(vehicleId: string, formData: FormData) {
   for (const f of fields) {
     const val = formData.get(f);
     if (val !== null) updates[f] = val;
+  }
+
+  const town = formData.get("town");
+  if (town !== null) {
+    if (!isTown(town)) return { error: "Choose the town where renters pick it up" };
+    updates.town = town;
   }
 
   const year = formData.get("year");

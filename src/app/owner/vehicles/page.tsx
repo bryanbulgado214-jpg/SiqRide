@@ -9,6 +9,7 @@ import {
 } from "@/components/ui";
 import { IconPlus, IconCar } from "@/components/icons";
 import { getOwnerVehicles } from "@/lib/data/owner";
+import { vehiclePlace } from "@/lib/siquijor";
 import { getMyApplication } from "@/lib/data/owner-application";
 
 export default async function OwnerVehiclesPage() {
@@ -78,7 +79,7 @@ export default async function OwnerVehiclesPage() {
                     <h3 className="font-semibold text-ink">
                       {v.make} {v.model}
                     </h3>
-                    <p className="text-xs text-muted mt-0.5">{v.location}</p>
+                    <p className="text-xs text-muted mt-0.5">{vehiclePlace(v)}</p>
                   </div>
                   <StatusBadge status={v.status} />
                 </div>

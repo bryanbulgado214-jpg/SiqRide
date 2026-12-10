@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { TOWNS } from "@/lib/siquijor";
 import { useRouter, useParams } from "next/navigation";
 import {
   TopBar,
@@ -33,6 +34,7 @@ export default function EditVehiclePage() {
     year: "",
     plate_number: "",
     daily_rate: "",
+    town: "",
     location: "",
     description: "",
   });
@@ -60,6 +62,7 @@ export default function EditVehiclePage() {
           year: String(v.year),
           plate_number: v.plate_number,
           daily_rate: String(v.daily_rate),
+          town: v.town ?? "",
           location: v.location,
           description: v.description ?? "",
         });
@@ -182,10 +185,21 @@ export default function EditVehiclePage() {
             onChange={(e) => update("daily_rate", e.target.value)}
             required
           />
+          <Select label="Town" value={form.town} onChange={(e) => update("town", e.target.value)} required>
+            <option value="" disabled>
+              Where renters pick it up
+            </option>
+            {TOWNS.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </Select>
           <Input
-            label="Location"
+            label="Area or landmark"
             value={form.location}
             onChange={(e) => update("location", e.target.value)}
+            placeholder="e.g. Near the port, Poblacion"
             required
           />
           <Textarea
