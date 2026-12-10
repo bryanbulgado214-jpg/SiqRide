@@ -40,7 +40,9 @@ Most tourists stay on the island for only a few days and won't install an app fo
 ### Tourist / renter
 - Can browse, search and filter scooters (location, dates, price) **without an account**: `/`, `/renter`, search and vehicle pages are open to guests (`isGuestBrowsable` in `src/lib/safe-next.ts`, used by `src/proxy.ts`). "Book" sends guests to sign-up or login with `?next=` back to the vehicle and dates; always pass `next` through `safeNext()`. Search does not filter by dates or price yet
 - Must register and pass verification **when they tap "Book"**, not at first launch
-- Verification: driver's license (front, back, number, expiry), selfie match, profile details, emergency contact
+- Verification: driver's license (front, back, number, expiry), selfie match, profile details, emergency contact. Built at `/renter/verify` (`00010_renter_verification_details.sql`): sign-up is account-only; "Book" sends unverified renters there with `?next=` back to the vehicle. Photos upload from the browser straight to the renter's own folder in the private `licenses`/`selfies` buckets (`src/lib/verification/upload-photo.ts`, shrunk to 1600px), not through a server action (body size limit). The guard rejects incomplete or expired submissions and photos outside the renter's folder; admins get an Alerts notification and review photos via signed URLs, and must give a reason to reject
+- **Automatic verification** (`00011_auto_verification_and_pickup_check.sql`, `src/lib/verification/auto-check.ts`): when `AUTO_VERIFICATION_SECRET` is set (matching `app_settings.auto_verification_secret`), `submitVerification` sends the license photos (never the selfie) to Claude, which only reports facts; code in `decide()` picks approve / retry (renter fixes it, max 2 tries) / review (admins notified). `record_auto_verification` requires the secret, so renters can't approve themselves. Any API error or refusal goes to review. Without the secret, every submission goes to admins as before. Credentials: `ant auth login` locally or `ANTHROPIC_API_KEY`
+- **License check at pickup:** for `paid_confirmed` bookings the owner sees the renter's license (`get_booking_renter_license`, storage policy for the front photo only) and taps "License checked" (`mark_license_checked`). The database won't let a booking reach `completed` until `license_checked_at` is set
 - Books scooters, uploads proof of payment, and leaves reviews after the rental
 - Cannot create listings, approve bookings, or use admin functions
 
@@ -78,7 +80,7 @@ Most tourists stay on the island for only a few days and won't install an app fo
 ## Next steps
 
 1. Merge PRs #1 (security) and #2 (build), then the `feat/supabase-setup` branch (hosted Supabase setup, guest browsing, login and review fixes)
-2. **Verification documents are never uploaded:** the register pages don't call `uploadVerificationDocs` / `uploadOwnerDocs` (so no `renter_verifications` or `owner_driver_applications` row is ever created), so no renter can get verified (and so can't book) and owner applications never reach admins. Fix together with the verification-at-"Book" flow and the missing fields (license back, number, expiry, emergency contact). Also: "Verify Now" on a vehicle page sends signed-in renters to `/register/renter`, which the proxy redirects to `/renter`
+2. **Owner applications never reach admins:** the owner/driver register page doesn't upload documents or create an `owner_driver_applications` row (`uploadOwnerDocs` is never called, and uploads through a server action hit the body size limit). Fix the same way as renter verification (browser upload + guard checks). Renter verification is done (branch `feat/renter-verification`)
 3. Search: filter by dates (hide vehicles booked for them) and price
 4. Manual payment: GCash/Maya proof upload by the renter, verification by the owner; update booking states
 5. PWA manifest + service worker; SMS/email for key booking updates

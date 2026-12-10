@@ -13,6 +13,10 @@ interface ConfirmSheetProps {
   confirmLabel?: string;
   confirmVariant?: "primary" | "danger";
   loading?: boolean;
+  /** Extra content between the description and the buttons, e.g. a reason field. */
+  children?: React.ReactNode;
+  /** Disables the confirm button, e.g. until a required reason is filled in. */
+  confirmDisabled?: boolean;
 }
 
 export function ConfirmSheet({
@@ -24,6 +28,8 @@ export function ConfirmSheet({
   confirmLabel = "Confirm",
   confirmVariant = "primary",
   loading,
+  children,
+  confirmDisabled,
 }: ConfirmSheetProps) {
   useEffect(() => {
     if (open) document.body.style.overflow = "hidden";
@@ -45,6 +51,7 @@ export function ConfirmSheet({
         {description && (
           <p className="text-sm text-muted mb-6">{description}</p>
         )}
+        {children && <div className="mb-6">{children}</div>}
         <div className="flex gap-3">
           <Button variant="outline" fullWidth onClick={onClose}>
             Cancel
@@ -53,7 +60,7 @@ export function ConfirmSheet({
             variant={confirmVariant === "danger" ? "danger" : "primary"}
             fullWidth
             onClick={onConfirm}
-            disabled={loading}
+            disabled={loading || confirmDisabled}
           >
             {loading ? "..." : confirmLabel}
           </Button>

@@ -41,7 +41,25 @@ Fill in `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` from **Pr
 npm run dev              # http://localhost:3000
 ```
 
-### 4. Create test accounts
+### 4. Automatic license checks (optional)
+
+Without this, every renter's license waits for an admin. With it, the app checks the license photos with Claude (Anthropic's AI) in about 10–20 seconds and approves, asks the renter to retake, or sends unclear cases to an admin. The owner still checks the license and the person at pickup.
+
+1. In the SQL editor, create a secret the app server shares with the database:
+
+   ```sql
+   INSERT INTO app_settings (key, value)
+   SELECT 'auto_verification_secret', replace(gen_random_uuid()::text,'-','') || replace(gen_random_uuid()::text,'-','')
+   RETURNING value;
+   ```
+
+2. Put the returned value in `.env.local` as `AUTO_VERIFICATION_SECRET=...` (never with a `NEXT_PUBLIC_` prefix).
+3. Give the server Claude API access: on your own machine run `ant auth login` (Claude Console sign-in), or set `ANTHROPIC_API_KEY` in `.env.local`. On a hosting server, use `ANTHROPIC_API_KEY`.
+4. Restart `npm run dev`.
+
+If the secret is set but Claude can't be reached, licenses fall back to admin review, so nothing gets approved by mistake.
+
+### 5. Create test accounts
 
 Sign up in the app at `/register`: one renter, one owner. Then make yourself an admin in the SQL editor:
 
@@ -69,4 +87,5 @@ Then run **only the new file** in the SQL editor of each Supabase project.
 | `npm run build` | Production build (includes type checking) |
 | `npm run lint` | ESLint |
 | `npm run test:db` | Database security tests (PGlite) |
+| `npm run test:unit` | Unit tests (license check decisions) |
 | `npm run db:bundle` | Bundle all migrations into `supabase/setup.sql` |

@@ -181,8 +181,12 @@ export default async function VehicleDetailPage({ params, searchParams }: Props)
             <Link href={`/renter/bookings/new?${bookingParams.toString()}`}>
               <Button>Request to Book</Button>
             </Link>
+          ) : status === "pending" ? (
+            <Link href={`/renter/verify?next=${encodeURIComponent(returnTo)}`}>
+              <Button variant="outline">Verification in review</Button>
+            </Link>
           ) : (
-            <VerifyGate />
+            <VerifyGate returnTo={returnTo} status={status} instant={Boolean(process.env.AUTO_VERIFICATION_SECRET)} />
           )}
         </div>
       </div>

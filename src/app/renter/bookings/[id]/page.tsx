@@ -46,6 +46,12 @@ export default async function BookingDetailPage({ params }: Props) {
               Reason: {booking.decline_reason}
             </p>
           )}
+          {booking.status === "paid_confirmed" && (
+            <p className="text-sm text-ink mt-2 flex items-start gap-2">
+              <IconShield size={16} className="text-teal shrink-0 mt-0.5" />
+              Bring your driver&apos;s license: the owner checks it when you pick up the scooter.
+            </p>
+          )}
         </Card>
 
         {/* Vehicle info */}

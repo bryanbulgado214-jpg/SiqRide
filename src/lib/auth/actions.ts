@@ -117,51 +117,6 @@ export async function signupOwnerDriver(formData: FormData): Promise<AuthResult>
   return {};
 }
 
-export async function uploadVerificationDocs(
-  userId: string,
-  licenseFile: File | null,
-  selfieFile: File | null
-): Promise<AuthResult> {
-  const supabase = await createClient();
-
-  let licenseUrl: string | null = null;
-  let selfieUrl: string | null = null;
-
-  if (licenseFile) {
-    const path = `${userId}/license-${Date.now()}.${licenseFile.name.split(".").pop()}`;
-    const { error } = await supabase.storage
-      .from("licenses")
-      .upload(path, licenseFile);
-    if (error) return { error: `License upload failed: ${error.message}` };
-    licenseUrl = path;
-  }
-
-  if (selfieFile) {
-    const path = `${userId}/selfie-${Date.now()}.${selfieFile.name.split(".").pop()}`;
-    const { error } = await supabase.storage
-      .from("selfies")
-      .upload(path, selfieFile);
-    if (error) return { error: `Selfie upload failed: ${error.message}` };
-    selfieUrl = path;
-  }
-
-  const { error } = await supabase.from("renter_verifications").upsert(
-    {
-      renter_id: userId,
-      license_url: licenseUrl,
-      selfie_url: selfieUrl,
-      status: "pending",
-    },
-    { onConflict: "renter_id" }
-  );
-
-  if (error) {
-    return { error: error.message };
-  }
-
-  return {};
-}
-
 export async function uploadOwnerDocs(
   userId: string,
   ownerRole: string,

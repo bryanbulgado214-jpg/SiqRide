@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Button, ConfirmSheet, useToast } from "@/components/ui";
+import { Button, ConfirmSheet, Textarea, useToast } from "@/components/ui";
 
 interface Props {
   itemId: string;
@@ -10,6 +10,8 @@ interface Props {
   rejectAction: (id: string, note: string) => Promise<{ error?: string }>;
   approveLabel?: string;
   rejectLabel?: string;
+  /** Ask the admin why they're rejecting; the reason is sent to the user. */
+  requireReason?: boolean;
 }
 
 export function AdminApproveReject({
@@ -18,12 +20,14 @@ export function AdminApproveReject({
   rejectAction,
   approveLabel = "Approve",
   rejectLabel = "Reject",
+  requireReason = false,
 }: Props) {
   const router = useRouter();
   const { toast } = useToast();
   const [approveOpen, setApproveOpen] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [reason, setReason] = useState("");
 
   async function handleApprove() {
     setLoading(true);
@@ -40,7 +44,7 @@ export function AdminApproveReject({
 
   async function handleReject() {
     setLoading(true);
-    const result = await rejectAction(itemId, "");
+    const result = await rejectAction(itemId, reason.trim());
     if (result.error) {
       toast(result.error, "error");
     } else {
@@ -83,11 +87,26 @@ export function AdminApproveReject({
         onClose={() => setRejectOpen(false)}
         onConfirm={handleReject}
         title={`${rejectLabel}?`}
-        description="This action will notify the user."
+        description={
+          requireReason
+            ? "Tell them what to fix. They'll see this note and can send it again."
+            : "This action will notify the user."
+        }
         confirmLabel={rejectLabel}
         confirmVariant="danger"
         loading={loading}
-      />
+        confirmDisabled={requireReason && reason.trim().length < 5}
+      >
+        {requireReason && (
+          <Textarea
+            aria-label="Reason"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="e.g. The back of the license is blurry. Please retake it in good light."
+            maxLength={300}
+          />
+        )}
+      </ConfirmSheet>
     </>
   );
 }

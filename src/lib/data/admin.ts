@@ -61,11 +61,20 @@ export interface RenterVerification {
   id: string;
   renter_id: string;
   license_url: string | null;
+  license_back_url: string | null;
   selfie_url: string | null;
+  license_number: string | null;
+  license_expiry: string | null;
+  emergency_contact_name: string | null;
+  emergency_contact_phone: string | null;
+  emergency_contact_relationship: string | null;
   status: string;
   admin_notes: string | null;
+  submitted_at: string | null;
   created_at: string;
-  renter: { full_name: string; email: string; avatar_url: string | null } | null;
+  renter: { full_name: string; email: string; phone: string | null; avatar_url: string | null } | null;
+  /** Short-lived links to the private photos, for the admin to look at. */
+  photos: { front: string | null; back: string | null; selfie: string | null };
 }
 
 export async function getPendingRenterVerifications(): Promise<
@@ -79,14 +88,32 @@ export async function getPendingRenterVerifications(): Promise<
     .select(
       `
       *,
-      renter:profiles!renter_verifications_renter_id_fkey(full_name, email, avatar_url)
+      renter:profiles!renter_verifications_renter_id_fkey(full_name, email, phone, avatar_url)
     `
     )
     .eq("status", "pending")
-    .order("created_at", { ascending: true });
+    .order("submitted_at", { ascending: true, nullsFirst: true });
 
   if (error || !data) return [];
-  return data as unknown as RenterVerification[];
+
+  // The document buckets are private; storage policies let admins read them.
+  const sign = async (bucket: "licenses" | "selfies", path: string | null) => {
+    if (!path) return null;
+    const { data: signed } = await supabase.storage.from(bucket).createSignedUrl(path, 60 * 60);
+    return signed?.signedUrl ?? null;
+  };
+
+  const rows = data as unknown as Omit<RenterVerification, "photos">[];
+  return Promise.all(
+    rows.map(async (v) => ({
+      ...v,
+      photos: {
+        front: await sign("licenses", v.license_url),
+        back: await sign("licenses", v.license_back_url),
+        selfie: await sign("selfies", v.selfie_url),
+      },
+    }))
+  );
 }
 
 export async function approveRenterVerification(verificationId: string) {
@@ -146,7 +173,7 @@ export async function rejectRenterVerification(
     body: note
       ? `Your verification was rejected: ${note}`
       : "Your verification was rejected. Please resubmit.",
-    link: "/register/renter",
+    link: "/renter/verify",
   });
 
   return {};
