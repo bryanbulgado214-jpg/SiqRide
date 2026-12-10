@@ -27,6 +27,8 @@ INSERT INTO app_settings (key, value) VALUES ('commission_percent', '10')
 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
 ```
 
+Booking reminders (pickup day, return day, expired requests) run every 15 minutes through the **pg_cron** extension, which the setup turns on. To check the schedule: `SELECT jobname, schedule, active FROM cron.job;` and recent runs: `SELECT status, return_message, start_time FROM cron.job_run_details ORDER BY start_time DESC LIMIT 5;`
+
 Don't run `supabase/seed.sql` on a hosted project: it inserts profiles without real auth accounts. It's only used by the database tests.
 
 ### 3. Connect the app

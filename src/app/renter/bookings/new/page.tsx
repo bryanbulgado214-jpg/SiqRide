@@ -6,6 +6,8 @@ import { TopBar, Card, Input, Button, CardSkeleton } from "@/components/ui";
 import { useToast } from "@/components/ui";
 import { createBooking, computeBookingTotal } from "@/lib/data/bookings";
 import { getVehicle } from "@/lib/data/vehicles";
+import { getUnavailableDates, type DateRange } from "@/lib/data/availability";
+import { dateRange } from "@/lib/format-dates";
 
 // useSearchParams() needs a Suspense boundary so the page can be prerendered
 // (see node_modules/next/dist/docs/01-app/03-api-reference/04-functions/use-search-params.md).
@@ -46,12 +48,20 @@ function NewBookingForm() {
   } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [unavailable, setUnavailable] = useState<DateRange[]>([]);
 
   useEffect(() => {
     if (vehicleId) {
       getVehicle(vehicleId).then(setVehicle);
+      getUnavailableDates(vehicleId).then(setUnavailable);
     }
   }, [vehicleId]);
+
+  // The rental covers pickup .. the day before return; the return day stays free.
+  const clash =
+    pickupDate && returnDate && returnDate > pickupDate
+      ? unavailable.find((r) => r.start_date < returnDate && r.end_date >= pickupDate)
+      : undefined;
 
   useEffect(() => {
     if (vehicleId && pickupDate && returnDate) {
@@ -139,6 +149,17 @@ function NewBookingForm() {
             onChange={(e) => setPickupLocation(e.target.value)}
           />
 
+          {unavailable.length > 0 && (
+            <p className="text-xs text-muted">
+              Not available: {unavailable.map((r) => dateRange(r.start_date, r.end_date)).join(", ")}
+            </p>
+          )}
+          {clash && (
+            <div className="bg-amber-50 border border-amber-200 text-amber-800 text-sm rounded-xl px-4 py-3">
+              This scooter isn&apos;t available {dateRange(clash.start_date, clash.end_date)}. Choose other dates.
+            </div>
+          )}
+
           {summary && (
             <Card className="bg-sand border-0">
               <h4 className="text-sm font-semibold text-ink mb-2">
@@ -183,7 +204,7 @@ function NewBookingForm() {
           <Button
             fullWidth
             type="submit"
-            disabled={loading || !summary}
+            disabled={loading || !summary || Boolean(clash)}
           >
             {loading ? "Submitting..." : "Submit Request"}
           </Button>

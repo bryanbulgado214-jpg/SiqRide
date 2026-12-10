@@ -8,11 +8,8 @@ import { getPayAtPickup } from "@/lib/data/pickup";
 import { BookingCountdown } from "./countdown-section";
 import { CancelButton } from "./cancel-button";
 import { PickupConfirm, ReturnConfirm } from "./pickup-actions";
+import { manilaToday } from "@/lib/format-dates";
 
-/** Today in Siquijor (UTC+8), as YYYY-MM-DD. */
-function manilaToday() {
-  return new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
-}
 
 /** 09171234567 → 0917 123 4567 */
 function formatMobile(n: string) {

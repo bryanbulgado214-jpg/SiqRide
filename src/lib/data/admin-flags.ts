@@ -12,7 +12,9 @@ export type FlagKind =
   | "pickup_not_recorded"
   | "returned_late"
   | "rebooked_shorter"
-  | "cancelled_at_pickup";
+  | "cancelled_at_pickup"
+  | "blocked_after_booking"
+  | "payment_not_recorded";
 
 export interface BookingFlag {
   id: string;
@@ -33,20 +35,8 @@ export interface BookingFlag {
   renter: { full_name: string; phone: string | null } | null;
 }
 
-/** Confirmed bookings whose return date has passed with no payment recorded. */
-export interface OverdueBooking {
-  id: string;
-  pickup_date: string;
-  return_date: string;
-  total_amount: number;
-  renter_pickup_confirmed_at: string | null;
-  vehicle: { make: string; model: string } | null;
-  owner: { full_name: string } | null;
-  renter: { full_name: string } | null;
-}
-
-export async function getBookingFlags(): Promise<{ open: BookingFlag[]; resolved: BookingFlag[]; overdue: OverdueBooking[] }> {
-  const empty = { open: [], resolved: [], overdue: [] };
+export async function getBookingFlags(): Promise<{ open: BookingFlag[]; resolved: BookingFlag[] }> {
+  const empty = { open: [], resolved: [] };
   if (!isSupabaseConfigured()) return empty;
   const supabase = await createClient();
 
@@ -56,28 +46,14 @@ export async function getBookingFlags(): Promise<{ open: BookingFlag[]; resolved
     owner:profiles!booking_flags_owner_id_fkey(full_name, phone),
     renter:profiles!booking_flags_renter_id_fkey(full_name, phone)
   `;
-  const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
-
-  const [open, resolved, overdue] = await Promise.all([
+  const [open, resolved] = await Promise.all([
     supabase.from("booking_flags").select(select).is("resolved_at", null).order("created_at", { ascending: false }),
     supabase.from("booking_flags").select(select).not("resolved_at", "is", null).order("resolved_at", { ascending: false }).limit(20),
-    supabase
-      .from("bookings")
-      .select(
-        `id, pickup_date, return_date, total_amount, renter_pickup_confirmed_at,
-         vehicle:vehicles(make, model),
-         owner:profiles!bookings_owner_id_fkey(full_name),
-         renter:profiles!bookings_renter_id_fkey(full_name)`
-      )
-      .eq("status", "accepted_awaiting_payment")
-      .lt("return_date", today)
-      .order("return_date"),
   ]);
 
   return {
     open: (open.data ?? []) as unknown as BookingFlag[],
     resolved: (resolved.data ?? []) as unknown as BookingFlag[],
-    overdue: (overdue.data ?? []) as unknown as OverdueBooking[],
   };
 }
 

@@ -10,6 +10,8 @@ const KIND: Record<FlagKind, { label: string; tone: "red" | "amber" | "blue" }> 
   returned_late: { label: "Returned late", tone: "amber" },
   rebooked_shorter: { label: "Rebooked shorter", tone: "blue" },
   cancelled_at_pickup: { label: "Cancelled at pickup", tone: "blue" },
+  blocked_after_booking: { label: "Dates blocked after booking", tone: "amber" },
+  payment_not_recorded: { label: "Payment never recorded", tone: "red" },
 };
 
 const day = (d: string) => new Date(d + "T00:00:00").toLocaleDateString("en-PH", { month: "short", day: "numeric" });
@@ -61,7 +63,7 @@ function FlagCard({ flag }: { flag: BookingFlag }) {
 }
 
 export default async function AdminFlagsPage() {
-  const { open, resolved, overdue } = await getBookingFlags();
+  const { open, resolved } = await getBookingFlags();
 
   return (
     <div className="max-w-[430px] mx-auto pb-24">
@@ -83,30 +85,6 @@ export default async function AdminFlagsPage() {
             )}
           </div>
         </div>
-
-        {overdue.length > 0 && (
-          <div>
-            <SectionTitle title={`Overdue: no payment recorded (${overdue.length})`} />
-            <p className="text-xs text-muted mb-2">
-              Confirmed bookings whose return date has passed, but the owner never recorded a payment and nobody
-              reported a no-show. Ask the owner what happened.
-            </p>
-            <div className="space-y-3">
-              {overdue.map((b) => (
-                <Card key={b.id}>
-                  <p className="text-sm text-ink">
-                    {b.vehicle?.make} {b.vehicle?.model} · {day(b.pickup_date)}–{day(b.return_date)} · ₱
-                    {Number(b.total_amount).toLocaleString()}
-                  </p>
-                  <p className="text-xs text-muted mt-1">
-                    Owner {b.owner?.full_name} · Renter {b.renter?.full_name}
-                    {b.renter_pickup_confirmed_at && " · renter confirmed pickup"}
-                  </p>
-                </Card>
-              ))}
-            </div>
-          </div>
-        )}
 
         {resolved.length > 0 && (
           <div>

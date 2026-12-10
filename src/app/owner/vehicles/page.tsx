@@ -61,11 +61,18 @@ export default async function OwnerVehiclesPage() {
                     ₱{v.daily_rate.toLocaleString()}
                     <span className="text-xs font-normal text-muted">/day</span>
                   </p>
-                  <Link href={`/owner/vehicles/${v.id}/edit`}>
-                    <Button variant="ghost" className="text-xs px-3 py-1.5">
-                      Edit
-                    </Button>
-                  </Link>
+                  <div className="flex gap-1">
+                    <Link href={`/owner/vehicles/${v.id}/availability`}>
+                      <Button variant="ghost" className="text-xs px-3 py-1.5">
+                        Availability
+                      </Button>
+                    </Link>
+                    <Link href={`/owner/vehicles/${v.id}/edit`}>
+                      <Button variant="ghost" className="text-xs px-3 py-1.5">
+                        Edit
+                      </Button>
+                    </Link>
+                  </div>
                 </div>
               </div>
             </Card>

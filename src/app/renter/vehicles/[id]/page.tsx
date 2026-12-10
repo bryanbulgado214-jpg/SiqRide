@@ -4,6 +4,8 @@ import { TopBar, Card, Badge, Button, Stars, VehicleImg, Avatar } from "@/compon
 import { IconMapPin, IconShield } from "@/components/icons";
 import { getVehicle, getVehicleReviews } from "@/lib/data/vehicles";
 import { checkRenterVerified } from "@/lib/data/bookings";
+import { getUnavailableDates } from "@/lib/data/availability";
+import { dateRange } from "@/lib/format-dates";
 import { VerifyGate } from "./verify-gate";
 import { GuestBookGate } from "./guest-book-gate";
 
@@ -19,7 +21,7 @@ export default async function VehicleDetailPage({ params, searchParams }: Props)
   const vehicle = await getVehicle(id);
   if (!vehicle) notFound();
 
-  const reviews = await getVehicleReviews(id);
+  const [reviews, unavailable] = await Promise.all([getVehicleReviews(id), getUnavailableDates(id)]);
   // status is null when nobody is signed in: guests can browse, and sign up at "Book".
   const { verified, status } = await checkRenterVerified();
   const signedIn = status !== null;
@@ -108,6 +110,18 @@ export default async function VehicleDetailPage({ params, searchParams }: Props)
               <span className="text-ink font-medium">{vehicle.year}</span>
             </div>
           </div>
+        </Card>
+
+        <Card>
+          <h3 className="text-sm font-semibold text-ink mb-2">Availability</h3>
+          {unavailable.length === 0 ? (
+            <p className="text-sm text-muted">Available any day. The owner confirms each request.</p>
+          ) : (
+            <p className="text-sm text-muted">
+              Not available:{" "}
+              <span className="text-ink">{unavailable.map((r) => dateRange(r.start_date, r.end_date)).join(", ")}</span>
+            </p>
+          )}
         </Card>
 
         {vehicle.description && (

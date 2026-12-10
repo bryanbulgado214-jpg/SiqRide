@@ -5,11 +5,8 @@ import { getOwnerBookingDetail, getPickupLicense } from "@/lib/data/owner";
 import { OwnerBookingActions } from "./actions";
 import { PickupCheck } from "./pickup-check";
 import { PickupPayment } from "./pickup-payment";
+import { manilaToday } from "@/lib/format-dates";
 
-/** Today in Siquijor (UTC+8), as YYYY-MM-DD. */
-function manilaToday() {
-  return new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
-}
 
 interface Props {
   params: Promise<{ id: string }>;

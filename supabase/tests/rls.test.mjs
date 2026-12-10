@@ -988,3 +988,124 @@ test('admins record commission payments; owners see only their own and can’t a
   })
   await as(db, U.driver, async () => assert.equal((await db.query('SELECT * FROM commission_payments')).rows.length, 0))
 })
+
+// ── Blocked dates and scheduled reminders (00014) ───────────
+
+const block = (db, from, to, reason = 'personal') =>
+  db.query(`INSERT INTO vehicle_blocks (vehicle_id, owner_id, start_date, end_date, reason) VALUES ($1, $2, $3, $4, $5) RETURNING *`, [VEHICLE, U.owner, from, to, reason])
+
+test('owners block dates on their own vehicles; renters can’t book over them and see only “unavailable”', async () => {
+  const db = await fixtureDb()
+  const pending = await as(db, U.renter, () => insertBooking(db, U.renter, { pickup_date: isoDate(3), return_date: isoDate(5) }))
+
+  await as(db, U.owner, async () => {
+    await assert.rejects(block(db, isoDate(-1), isoDate(1)), /today or later/)
+    await assert.rejects(block(db, isoDate(5), isoDate(4)), /can't be before the first/)
+    await block(db, isoDate(4), isoDate(6), 'maintenance')
+    // A request made before the block can't be accepted over it
+    await assert.rejects(db.query(`UPDATE bookings SET status = 'accepted_awaiting_payment' WHERE id = $1`, [pending.id]), /You blocked some of these dates/)
+  })
+  await as(db, U.driver, () => assert.rejects(
+    db.query(`INSERT INTO vehicle_blocks (vehicle_id, owner_id, start_date, end_date, reason) VALUES ($1, $2, $3, $3, 'other')`, [VEHICLE, U.driver, isoDate(1)]),
+    /row-level security/,
+  ))
+
+  await as(db, U.renter, async () => {
+    await assert.rejects(insertBooking(db, U.renter, { pickup_date: isoDate(6), return_date: isoDate(8) }), /isn't available on some of those dates/)
+    await insertBooking(db, U.renter, { pickup_date: isoDate(7), return_date: isoDate(8) }) // the day after the block is fine
+    assert.equal((await db.query('SELECT * FROM vehicle_blocks')).rows.length, 0) // reasons stay private
+  })
+  const unavailable = await asGuest(db, () => db.query('SELECT start_date::text AS s, end_date::text AS e FROM get_vehicle_unavailable_dates($1)', [VEHICLE]))
+  assert.deepEqual(unavailable.rows, [{ s: isoDate(4), e: isoDate(6) }])
+
+  // Owners can't block over a confirmed booking
+  await as(db, U.owner, async () => {
+    await db.query('DELETE FROM vehicle_blocks')
+    await db.query(`UPDATE bookings SET status = 'accepted_awaiting_payment' WHERE id = $1`, [pending.id])
+    await assert.rejects(block(db, isoDate(4), isoDate(4)), /confirmed booking/)
+    await block(db, isoDate(5), isoDate(5)) // the return day is free
+  })
+  const after = await asGuest(db, () => db.query('SELECT start_date::text AS s, end_date::text AS e FROM get_vehicle_unavailable_dates($1)', [VEHICLE]))
+  assert.deepEqual(after.rows, [{ s: isoDate(3), e: isoDate(4) }, { s: isoDate(5), e: isoDate(5) }])
+})
+
+test('blocking the dates of a cancelled booking, or the days right after a rental, is flagged', async () => {
+  const db = await fixtureDb()
+  const b = await as(db, U.renter, () => insertBooking(db, U.renter, { pickup_date: isoDate(2), return_date: isoDate(5) }))
+  await as(db, U.owner, () => db.query(`UPDATE bookings SET status = 'accepted_awaiting_payment' WHERE id = $1`, [b.id]))
+  await as(db, U.renter, () => db.query(`UPDATE bookings SET status = 'cancelled' WHERE id = $1`, [b.id]))
+  assert.deepEqual(await flags(db), [])
+
+  await as(db, U.owner, () => block(db, isoDate(20), isoDate(21))) // unrelated dates
+  assert.deepEqual(await flags(db), [])
+  await as(db, U.owner, () => block(db, isoDate(3), isoDate(4), 'walk_in'))
+  assert.deepEqual(await flags(db), [{ kind: 'blocked_after_booking', booking_id: b.id }])
+  assert.match((await db.query('SELECT details FROM booking_flags')).rows[0].details, /walk-in customer.*cancelled/)
+
+  // A rental under way that ends on day 8; the owner blocks days 8–9
+  const r = await pickupToday(db)
+  await db.query(`UPDATE bookings SET return_date = $2, status = 'paid_confirmed' WHERE id = $1`, [r.id, isoDate(8)])
+  await as(db, U.owner, () => block(db, isoDate(8), isoDate(9)))
+  const blockFlags = (await flags(db)).filter((f) => f.kind === 'blocked_after_booking').map((f) => f.booking_id)
+  assert.deepEqual(blockFlags, [b.id, r.id])
+})
+
+const manilaAt = (daysFromToday, hour) => `${isoDate(daysFromToday)}T${String(hour).padStart(2, '0')}:00:00+08:00`
+const remind = async (db, daysFromToday, hour) =>
+  (await db.query('SELECT send_booking_reminders($1) AS n', [manilaAt(daysFromToday, hour)])).rows[0].n
+
+test('reminders: pickup day for both sides, then “did you get it?”, then the owner, each once', async () => {
+  const db = await fixtureDb()
+  const b = await pickupToday(db) // pickup today, return in 2 days
+  await db.query('DELETE FROM notifications')
+  const titles = async (uid) => (await notificationsFor(db, uid)).map((n) => n.title)
+
+  assert.equal(await remind(db, 0, 6), 0) // too early
+  await remind(db, 0, 8)
+  assert.deepEqual(await titles(U.renter), ['Pickup today'])
+  assert.deepEqual(await titles(U.owner), ['Pickup today'])
+  assert.equal(await remind(db, 0, 9), 0) // nothing twice
+
+  await remind(db, 0, 19)
+  assert.deepEqual(await titles(U.renter), ['Pickup today', 'Did you get your scooter?'])
+  await remind(db, 1, 8)
+  assert.deepEqual(await titles(U.owner), ['Pickup today', 'Record the payment'])
+  assert.equal((await notificationsFor(db, U.owner)).at(-1).link, `/owner/bookings/${b.id}`)
+
+  // After the return date with nothing recorded: one flag for admins
+  await remind(db, 3, 8)
+  await remind(db, 4, 8)
+  assert.deepEqual((await flags(db)).map((f) => f.kind), ['payment_not_recorded'])
+
+  // Reminders are internal: users can't call the job or read what was sent
+  await as(db, U.renter, async () => {
+    await assert.rejects(db.query('SELECT send_booking_reminders()'), /permission denied/)
+    assert.equal((await db.query('SELECT * FROM booking_reminders')).rows.length, 0)
+  })
+})
+
+test('reminders: return day, then “mark completed” and “when did you return it?”; unanswered requests expire', async () => {
+  const db = await fixtureDb()
+  const b = await pickupToday(db)
+  await as(db, U.owner, async () => {
+    await db.query('SELECT mark_license_checked($1)', [b.id])
+    await db.query(`SELECT record_pickup_payment($1, 'cash')`, [b.id])
+  })
+  await db.query('DELETE FROM notifications')
+
+  await remind(db, 2, 8) // return day
+  assert.deepEqual((await notificationsFor(db, U.renter)).map((n) => n.title), ['Return day'])
+  await remind(db, 3, 8)
+  assert.deepEqual((await notificationsFor(db, U.owner)).map((n) => n.title), ['Mark the rental completed'])
+  assert.deepEqual((await notificationsFor(db, U.renter)).map((n) => n.title), ['Return day', 'When did you return the scooter?'])
+
+  // A request nobody answered expires and the renter is told
+  await db.query(`INSERT INTO renter_verifications (renter_id, status) VALUES ($1, 'approved')`, [U.stranger])
+  const req = await as(db, U.stranger, () => insertBooking(db, U.stranger, { pickup_date: isoDate(10), return_date: isoDate(11) }))
+  await db.query('SELECT send_booking_reminders()')
+  assert.equal(await status(db, 'bookings', req.id), 'pending_owner_response')
+  await db.query(`UPDATE bookings SET request_expires_at = now() - interval '1 minute' WHERE id = $1`, [req.id])
+  await db.query('SELECT send_booking_reminders()')
+  assert.equal(await status(db, 'bookings', req.id), 'expired')
+  assert.deepEqual((await notificationsFor(db, U.stranger)).at(-1), { title: 'Request expired', link: `/renter/bookings/${req.id}` })
+})
