@@ -1,8 +1,9 @@
 import { notFound } from "next/navigation";
 import { TopBar, Card, StatusBadge, Avatar, Countdown } from "@/components/ui";
 import { IconClock } from "@/components/icons";
-import { getOwnerBookingDetail } from "@/lib/data/owner";
+import { getOwnerBookingDetail, getPickupLicense } from "@/lib/data/owner";
 import { OwnerBookingActions } from "./actions";
+import { PickupCheck } from "./pickup-check";
 
 interface Props {
   params: Promise<{ id: string }>;
@@ -12,6 +13,8 @@ export default async function OwnerBookingDetailPage({ params }: Props) {
   const { id } = await params;
   const booking = await getOwnerBookingDetail(id);
   if (!booking) notFound();
+  const pickupLicense =
+    booking.status === "paid_confirmed" ? await getPickupLicense(id) : null;
 
   return (
     <div className="max-w-[430px] mx-auto pb-24">
@@ -120,8 +123,20 @@ export default async function OwnerBookingDetailPage({ params }: Props) {
           </div>
         </Card>
 
+        {booking.status === "paid_confirmed" && (
+          <PickupCheck
+            bookingId={id}
+            license={pickupLicense}
+            checkedAt={booking.license_checked_at}
+          />
+        )}
+
         {/* Actions */}
-        <OwnerBookingActions bookingId={id} status={booking.status} />
+        <OwnerBookingActions
+          bookingId={id}
+          status={booking.status}
+          licenseChecked={Boolean(booking.license_checked_at)}
+        />
       </div>
     </div>
   );

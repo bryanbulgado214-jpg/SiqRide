@@ -31,6 +31,8 @@ const SUPABASE_STUBS = `
     $$ SELECT string_to_array(name, '/') $$;
 
   GRANT USAGE ON SCHEMA public, auth, storage TO anon, authenticated, service_role;
+  -- Like Supabase: API roles have table access to storage.objects; RLS policies decide.
+  GRANT ALL ON storage.objects TO anon, authenticated, service_role;
   GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated, service_role;
 `
 
@@ -84,6 +86,7 @@ async function fixtureDb() {
     await db.query('UPDATE profiles SET role = $2 WHERE id = $1', [uid, roles[name]])
   }
   await db.query(`INSERT INTO renter_verifications (renter_id, status) VALUES ($1, 'approved'), ($2, 'pending')`, [U.renter, U.unverified])
+  await db.query('DELETE FROM notifications') // the pending verification above alerted the admin; start clean
   await db.query(`INSERT INTO owner_driver_applications (applicant_id, owner_role, status) VALUES ($1, 'owner', 'approved'), ($2, 'owner', 'pending'), ($3, 'driver', 'approved')`, [U.owner, U.pendingOwner, U.driver])
   await db.query(`INSERT INTO vehicles (id, owner_id, type, make, model, year, plate_number, daily_rate, location, status) VALUES ($1, $2, 'scooter', 'Honda', 'Click 125i', 2024, 'ABC 123', $3, 'Siquijor Port', 'approved')`, [VEHICLE, U.owner, VEHICLE_RATE])
   return db
@@ -184,18 +187,209 @@ test('a renter cannot verify themselves', async () => {
   )
 })
 
+/** Put verification photos in the user's storage folders, as an upload from the app would. */
+async function uploadVerificationPhotos(db, uid) {
+  const paths = { front: `${uid}/license-front.jpg`, back: `${uid}/license-back.jpg`, selfie: `${uid}/selfie.jpg` }
+  await db.query(
+    `INSERT INTO storage.objects (bucket_id, name, owner) VALUES ('licenses', $1, $4), ('licenses', $2, $4), ('selfies', $3, $4)`,
+    [paths.front, paths.back, paths.selfie, uid],
+  )
+  return paths
+}
+
+/** A complete verification submission, as /renter/verify sends it. Override fields to break it. */
+function verificationRow(uid, paths, extra = {}) {
+  return {
+    renter_id: uid,
+    license_url: paths.front,
+    license_back_url: paths.back,
+    selfie_url: paths.selfie,
+    license_number: 'n01-23-456789',
+    license_expiry: isoDate(365),
+    emergency_contact_name: 'Maria Santos',
+    emergency_contact_phone: '+63 917 123 4567',
+    emergency_contact_relationship: 'Mother',
+    status: 'pending',
+    ...extra,
+  }
+}
+
+/** Upsert a verification as the app does (insert, or update a rejected one). */
+function submitVerification(db, row) {
+  const cols = Object.keys(row)
+  return db.query(
+    `INSERT INTO renter_verifications (${cols.join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')})
+     ON CONFLICT (renter_id) DO UPDATE SET ${cols.filter((c) => c !== 'renter_id').map((c) => `${c} = EXCLUDED.${c}`).join(', ')}`,
+    Object.values(row),
+  )
+}
+
 test('a rejected renter can resubmit (the app upserts with status pending)', async () => {
   const db = await fixtureDb()
   await db.query(`UPDATE renter_verifications SET status = 'rejected', admin_notes = 'blurry' WHERE renter_id = $1`, [U.unverified])
-  await as(db, U.unverified, () =>
-    db.query(
-      `INSERT INTO renter_verifications (renter_id, license_url, status) VALUES ($1, 'a/b.jpg', 'pending')
-       ON CONFLICT (renter_id) DO UPDATE SET license_url = EXCLUDED.license_url, status = EXCLUDED.status, admin_notes = NULL`,
-      [U.unverified],
-    ),
-  )
+  const paths = await uploadVerificationPhotos(db, U.unverified)
+  await as(db, U.unverified, () => submitVerification(db, verificationRow(U.unverified, paths, { admin_notes: null })))
   const row = (await db.query('SELECT status, admin_notes FROM renter_verifications WHERE renter_id = $1', [U.unverified])).rows[0]
   assert.deepEqual(row, { status: 'pending', admin_notes: 'blurry' }) // renter can't wipe the admin's note
+})
+
+test('a complete verification is accepted, tidied, and admins are told about it', async () => {
+  const db = await fixtureDb()
+  const paths = await uploadVerificationPhotos(db, U.stranger)
+  await as(db, U.stranger, () => submitVerification(db, verificationRow(U.stranger, paths)))
+  const row = (await db.query('SELECT status, license_number, submitted_at FROM renter_verifications WHERE renter_id = $1', [U.stranger])).rows[0]
+  assert.equal(row.status, 'pending')
+  assert.equal(row.license_number, 'N01-23-456789')
+  assert.ok(row.submitted_at)
+  const notes = (await db.query(`SELECT user_id, link FROM notifications WHERE body LIKE 'stranger submitted%'`)).rows
+  assert.deepEqual(notes, [{ user_id: U.admin, link: '/admin/renter-verifications' }])
+})
+
+test('a verification must be complete, unexpired, and use the renter’s own uploaded photos', async () => {
+  const db = await fixtureDb()
+  const mine = await uploadVerificationPhotos(db, U.stranger)
+  const theirs = await uploadVerificationPhotos(db, U.renter)
+  const attempts = [
+    [{ license_back_url: null }, /Upload the front and back/],
+    [{ license_url: theirs.front }, /Upload the front and back/], // someone else's license
+    [{ selfie_url: `${U.stranger}/never-uploaded.jpg` }, /Upload the front and back/],
+    [{ license_number: ' ' }, /license number/],
+    [{ license_expiry: isoDate(-1) }, /expired/],
+    [{ emergency_contact_phone: '12' }, /emergency contact/],
+  ]
+  for (const [broken, error] of attempts) {
+    await as(db, U.stranger, () => assert.rejects(submitVerification(db, verificationRow(U.stranger, mine, broken)), error))
+  }
+  // A draft (unsubmitted) can be saved incomplete.
+  await as(db, U.stranger, () => submitVerification(db, { renter_id: U.stranger, license_url: mine.front, status: 'unsubmitted' }))
+})
+
+// ── Automatic verification ──────────────────────────────────
+
+const SECRET = 'test-auto-verification-secret'
+
+/** Turn automatic checks on and submit a complete verification as the stranger. */
+async function autoSubmitted(db) {
+  await db.query(`INSERT INTO app_settings (key, value) VALUES ('auto_verification_secret', $1)`, [SECRET])
+  const paths = await uploadVerificationPhotos(db, U.stranger)
+  await as(db, U.stranger, () => submitVerification(db, verificationRow(U.stranger, paths)))
+  return paths
+}
+
+const record = (db, decision, reason = null, secret = SECRET) =>
+  as(db, U.stranger, () =>
+    db.query('SELECT record_auto_verification($1, $2, $3, $4, $5) AS status', [secret, U.stranger, decision, reason, { name_on_license: 'stranger' }]),
+  ).then((r) => r.rows[0].status)
+
+const adminAlerts = async (db) =>
+  (await db.query(`SELECT count(*)::int AS n FROM notifications WHERE user_id = $1`, [U.admin])).rows[0].n
+
+test('only the server, with the secret, can record an automatic decision', async () => {
+  const db = await fixtureDb()
+  await autoSubmitted(db)
+  await assert.rejects(record(db, 'approve', null, null), /Not allowed/)
+  await assert.rejects(record(db, 'approve', null, 'guess'), /Not allowed/)
+  assert.equal(await status(db, 'renter_verifications', (await db.query('SELECT id FROM renter_verifications WHERE renter_id = $1', [U.stranger])).rows[0].id), 'pending')
+})
+
+test('an automatic approval verifies the renter at once, without bothering admins', async () => {
+  const db = await fixtureDb()
+  await autoSubmitted(db)
+  assert.equal(await adminAlerts(db), 0) // with automatic checks on, submitting alone alerts nobody
+  assert.equal(await record(db, 'approve'), 'approved')
+  const v = (await db.query('SELECT status, reviewed_by, auto_check FROM renter_verifications WHERE renter_id = $1', [U.stranger])).rows[0]
+  assert.equal(v.status, 'approved')
+  assert.equal(v.reviewed_by, null)
+  assert.equal(v.auto_check.decision, 'approve')
+  assert.equal(await adminAlerts(db), 0)
+  const renterAlert = (await db.query(`SELECT title FROM notifications WHERE user_id = $1`, [U.stranger])).rows
+  assert.deepEqual(renterAlert, [{ title: 'Verification approved!' }])
+})
+
+test('"retry" lets the renter fix and resend at once; the third time an admin decides', async () => {
+  const db = await fixtureDb()
+  const paths = await autoSubmitted(db)
+  for (let round = 1; round <= 2; round++) {
+    assert.equal(await record(db, 'retry', 'The back photo is blurry.'), 'rejected')
+    const v = (await db.query('SELECT admin_notes, auto_attempts FROM renter_verifications WHERE renter_id = $1', [U.stranger])).rows[0]
+    assert.deepEqual(v, { admin_notes: 'The back photo is blurry.', auto_attempts: round })
+    await as(db, U.stranger, () => submitVerification(db, verificationRow(U.stranger, paths)))
+  }
+  assert.equal(await adminAlerts(db), 0)
+  assert.equal(await record(db, 'retry', 'Still blurry.'), 'pending')
+  assert.equal(await adminAlerts(db), 1)
+  const v = (await db.query('SELECT auto_check FROM renter_verifications WHERE renter_id = $1', [U.stranger])).rows[0]
+  assert.equal(v.auto_check.decision, 'review')
+})
+
+test('"review" keeps it pending and alerts the admins with the reason', async () => {
+  const db = await fixtureDb()
+  await autoSubmitted(db)
+  assert.equal(await record(db, 'review', 'The name on the license differs from the account.'), 'pending')
+  const alert = (await db.query(`SELECT body FROM notifications WHERE user_id = $1`, [U.admin])).rows[0]
+  assert.match(alert.body, /name on the license differs/)
+})
+
+test('renters cannot write the automatic-check columns', async () => {
+  const db = await fixtureDb()
+  const paths = await uploadVerificationPhotos(db, U.stranger)
+  await as(db, U.stranger, () =>
+    submitVerification(db, verificationRow(U.stranger, paths, { auto_check: { decision: 'approve' }, auto_attempts: -5 })),
+  )
+  const v = (await db.query('SELECT auto_check, auto_attempts FROM renter_verifications WHERE renter_id = $1', [U.stranger])).rows[0]
+  assert.deepEqual(v, { auto_check: null, auto_attempts: 0 })
+})
+
+// ── License check at pickup ─────────────────────────────────
+
+async function paidBooking(db) {
+  const paths = await uploadVerificationPhotos(db, U.renter)
+  await db.query(`UPDATE renter_verifications SET license_url = $2, license_number = 'N01-23-456789' WHERE renter_id = $1`, [U.renter, paths.front])
+  const b = await as(db, U.renter, () => insertBooking(db, U.renter))
+  await db.query(`UPDATE bookings SET status = 'paid_confirmed' WHERE id = $1`, [b.id])
+  return { booking: b, paths }
+}
+
+test('at pickup the owner sees the renter’s license, and nobody else does', async () => {
+  const db = await fixtureDb()
+  const { booking, paths } = await paidBooking(db)
+  const forOwner = await as(db, U.owner, () => db.query('SELECT * FROM get_booking_renter_license($1)', [booking.id]))
+  assert.deepEqual(forOwner.rows.map((r) => [r.full_name, r.license_number]), [['renter', 'N01-23-456789']])
+  const forStranger = await as(db, U.stranger, () => db.query('SELECT * FROM get_booking_renter_license($1)', [booking.id]))
+  assert.equal(forStranger.rows.length, 0)
+
+  // Storage: the owner can open the license photo (front) only, the stranger nothing.
+  const visible = (uid) => as(db, uid, () => db.query(`SELECT name FROM storage.objects WHERE bucket_id IN ('licenses', 'selfies') AND name LIKE $1`, [`${U.renter}/%`])).then((r) => r.rows.map((x) => x.name))
+  assert.deepEqual(await visible(U.owner), [paths.front])
+  assert.deepEqual(await visible(U.stranger), [])
+
+  // Once the rental is over, the owner no longer sees it.
+  await as(db, U.owner, () => db.query('SELECT mark_license_checked($1)', [booking.id]))
+  await as(db, U.owner, () => db.query(`UPDATE bookings SET status = 'completed' WHERE id = $1`, [booking.id]))
+  assert.deepEqual(await visible(U.owner), [])
+})
+
+test('only the owner can record the pickup check, and not by editing the booking', async () => {
+  const db = await fixtureDb()
+  const { booking } = await paidBooking(db)
+  await as(db, U.renter, () => assert.rejects(db.query('SELECT mark_license_checked($1)', [booking.id]), /Only the owner/))
+  await as(db, U.owner, () =>
+    assert.rejects(db.query(`UPDATE bookings SET license_checked_at = now() WHERE id = $1`, [booking.id]), /Use "License checked"/),
+  )
+  const at = await as(db, U.owner, () => db.query('SELECT mark_license_checked($1) AS at', [booking.id]))
+  assert.ok(at.rows[0].at)
+  const row = (await db.query('SELECT license_checked_by FROM bookings WHERE id = $1', [booking.id])).rows[0]
+  assert.equal(row.license_checked_by, U.owner)
+})
+
+test('a pending verification cannot be changed by the renter until an admin decides', async () => {
+  const db = await fixtureDb()
+  const paths = await uploadVerificationPhotos(db, U.stranger)
+  await as(db, U.stranger, () => submitVerification(db, verificationRow(U.stranger, paths)))
+  const res = await as(db, U.stranger, () =>
+    db.query(`UPDATE renter_verifications SET license_number = 'X1234' WHERE renter_id = $1`, [U.stranger]),
+  )
+  assert.equal(res.affectedRows, 0)
 })
 
 test('an admin approving a verification is recorded and audited', async () => {
@@ -302,6 +496,11 @@ test('owner accept, mock payment, and complete all work end to end', async () =>
   assert.equal((await db.query('SELECT count(*)::int AS n FROM conversations WHERE booking_id = $1', [b.id])).rows[0].n, 1)
   assert.equal((await db.query('SELECT count(*)::int AS n FROM notifications WHERE user_id = $1', [U.owner])).rows[0].n, 1)
 
+  // The owner checks the renter's license at pickup before the rental can be completed.
+  await as(db, U.owner, () =>
+    assert.rejects(db.query(`UPDATE bookings SET status = 'completed' WHERE id = $1`, [b.id]), /Check the renter's driver's license/),
+  )
+  await as(db, U.owner, () => db.query('SELECT mark_license_checked($1)', [b.id]))
   await as(db, U.owner, () => db.query(`UPDATE bookings SET status = 'completed' WHERE id = $1`, [b.id]))
   assert.equal(await status(db, 'bookings', b.id), 'completed')
 })

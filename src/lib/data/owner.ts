@@ -287,6 +287,8 @@ export interface OwnerBooking {
   decline_reason: string | null;
   request_expires_at: string;
   created_at: string;
+  /** When the owner checked the renter's license at pickup (00011). */
+  license_checked_at: string | null;
   vehicle: { make: string; model: string; type: string } | null;
   renter: { full_name: string; avatar_url: string | null } | null;
 }
@@ -369,6 +371,49 @@ export async function getOwnerBookingDetail(
 
   if (error || !data) return null;
   return data as unknown as OwnerBooking;
+}
+
+export interface PickupLicense {
+  fullName: string;
+  licenseNumber: string | null;
+  licenseExpiry: string | null;
+  /** Short-lived link to the front of the license (private bucket). */
+  photoUrl: string | null;
+}
+
+/**
+ * The renter's license, for the owner to compare with the real card and the
+ * person at pickup. Only for paid bookings with this owner (the database
+ * function and storage policy enforce that).
+ */
+export async function getPickupLicense(bookingId: string): Promise<PickupLicense | null> {
+  if (!isSupabaseConfigured()) return null;
+  const supabase = await createClient();
+
+  const { data, error } = await supabase.rpc("get_booking_renter_license", { p_booking_id: bookingId });
+  const row = Array.isArray(data) ? data[0] : null;
+  if (error || !row) return null;
+
+  let photoUrl: string | null = null;
+  if (row.license_url) {
+    const { data: signed } = await supabase.storage.from("licenses").createSignedUrl(row.license_url, 60 * 30);
+    photoUrl = signed?.signedUrl ?? null;
+  }
+  return {
+    fullName: row.full_name,
+    licenseNumber: row.license_number,
+    licenseExpiry: row.license_expiry,
+    photoUrl,
+  };
+}
+
+/** Owner taps "License checked" at pickup. Required before completing the rental. */
+export async function markLicenseChecked(bookingId: string): Promise<{ error?: string }> {
+  if (!isSupabaseConfigured()) return { error: "Supabase not configured" };
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("mark_license_checked", { p_booking_id: bookingId });
+  if (error) return { error: error.message };
+  return {};
 }
 
 export async function acceptBooking(bookingId: string) {

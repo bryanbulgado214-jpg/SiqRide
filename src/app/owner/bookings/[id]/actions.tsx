@@ -12,9 +12,11 @@ import {
 interface Props {
   bookingId: string;
   status: string;
+  /** The owner checked the renter's license at pickup (required to complete). */
+  licenseChecked?: boolean;
 }
 
-export function OwnerBookingActions({ bookingId, status }: Props) {
+export function OwnerBookingActions({ bookingId, status, licenseChecked = false }: Props) {
   const router = useRouter();
   const { toast } = useToast();
 
@@ -108,9 +110,18 @@ export function OwnerBookingActions({ bookingId, status }: Props) {
   if (status === "paid_confirmed") {
     return (
       <>
-        <Button fullWidth onClick={() => setCompleteOpen(true)}>
+        <Button
+          fullWidth
+          onClick={() => setCompleteOpen(true)}
+          disabled={!licenseChecked}
+        >
           Mark as Completed
         </Button>
+        {!licenseChecked && (
+          <p className="text-xs text-muted text-center mt-2">
+            Check the renter&apos;s license at pickup first.
+          </p>
+        )}
         <ConfirmSheet
           open={completeOpen}
           onClose={() => setCompleteOpen(false)}

@@ -1,12 +1,15 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { TopBar, Card, Avatar, StatusBadge } from "@/components/ui";
 import { LogoutButton } from "@/components/logout-button";
 import { useAuth } from "@/lib/auth/context";
-import { IconCalendar, IconDollar, IconMessage, IconBell, IconHelp } from "@/components/icons";
+import { checkRenterVerified } from "@/lib/data/bookings";
+import { IconCalendar, IconDollar, IconMessage, IconBell, IconHelp, IconShield } from "@/components/icons";
 
 const menuItems = [
+  { label: "Verification", href: "/renter/verify", icon: IconShield },
   { label: "My Bookings", href: "/renter/bookings", icon: IconCalendar },
   { label: "Payment History", href: "/renter/payments", icon: IconDollar },
   { label: "Messages", href: "/renter/messages", icon: IconMessage },
@@ -16,6 +19,11 @@ const menuItems = [
 
 export default function RenterProfilePage() {
   const { profile } = useAuth();
+  // Real verification status ("Not submitted" until they verify at "Book").
+  const [status, setStatus] = useState<string | null>(null);
+  useEffect(() => {
+    checkRenterVerified().then((r) => setStatus(r.status));
+  }, []);
 
   const name = profile?.full_name ?? "Renter";
   const email = profile?.email ?? "";
@@ -30,7 +38,12 @@ export default function RenterProfilePage() {
             <div>
               <h3 className="font-bold text-ink">{name}</h3>
               <p className="text-sm text-muted">{email}</p>
-              <StatusBadge status="verified" className="mt-1" />
+              {status && (
+                <StatusBadge
+                  status={status === "approved" ? "verified" : status}
+                  className="mt-1"
+                />
+              )}
             </div>
           </div>
         </Card>

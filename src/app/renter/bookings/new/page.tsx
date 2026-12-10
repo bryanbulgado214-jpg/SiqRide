@@ -75,8 +75,12 @@ function NewBookingForm() {
     const result = await createBooking(formData);
 
     if (result.error === "UNVERIFIED") {
-      setError("You need to verify your identity before booking.");
-      setLoading(false);
+      // Verify, then come back to this vehicle with the same dates.
+      const back = new URLSearchParams();
+      if (pickupDate) back.set("pickup", pickupDate);
+      if (returnDate) back.set("return", returnDate);
+      const returnTo = `/renter/vehicles/${vehicleId}${back.size ? `?${back}` : ""}`;
+      router.push(`/renter/verify?next=${encodeURIComponent(returnTo)}`);
       return;
     }
 

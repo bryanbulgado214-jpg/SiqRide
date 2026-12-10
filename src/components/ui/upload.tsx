@@ -8,9 +8,11 @@ interface UploadTileProps {
   accept?: string;
   onFile?: (file: File | null) => void;
   preview?: string | null;
+  /** On phones, open the camera directly: "user" (front, for selfies) or "environment". */
+  capture?: "user" | "environment";
 }
 
-export function UploadTile({ label = "Upload file", accept = "image/*", onFile, preview }: UploadTileProps) {
+export function UploadTile({ label = "Upload file", accept = "image/*", onFile, preview, capture }: UploadTileProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(preview ?? null);
 
@@ -55,6 +57,7 @@ export function UploadTile({ label = "Upload file", accept = "image/*", onFile, 
         ref={inputRef}
         type="file"
         accept={accept}
+        capture={capture}
         onChange={handleChange}
         className="hidden"
       />
