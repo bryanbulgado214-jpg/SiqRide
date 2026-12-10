@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { safeNext } from "@/lib/safe-next";
+import { siteUrl } from "@/lib/site-url";
 
 export type AuthResult = {
   error?: string;
@@ -69,6 +70,8 @@ export async function signupRenter(formData: FormData): Promise<AuthResult> {
     password,
     options: {
       data: { full_name: fullName, role: "renter", phone: phone || null },
+      // Used when email confirmation is on: the link signs them in
+      emailRedirectTo: `${await siteUrl()}/auth/callback`,
     },
   });
 
@@ -105,6 +108,7 @@ export async function signupOwnerDriver(formData: FormData): Promise<AuthResult>
     password,
     options: {
       data: { full_name: fullName, role, phone: phone || null },
+      emailRedirectTo: `${await siteUrl()}/auth/callback?next=/apply`,
     },
   });
 
@@ -133,12 +137,31 @@ export async function forgotPassword(formData: FormData): Promise<AuthResult> {
   }
 
   const { error } = await supabase.auth.resetPasswordForEmail(email, {
-    redirectTo: `${process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000"}/login`,
+    redirectTo: `${await siteUrl()}/auth/callback?next=/reset-password`,
   });
 
   if (error) {
     return { error: error.message };
   }
 
+  return {};
+}
+
+/** After the reset link: the person is signed in and chooses a new password. */
+export async function updatePassword(formData: FormData): Promise<AuthResult> {
+  const supabase = await createClient();
+  const password = String(formData.get("password") ?? "");
+  const confirm = String(formData.get("confirm") ?? "");
+
+  if (password.length < 6) return { error: "Use at least 6 characters." };
+  if (password !== confirm) return { error: "The two passwords don't match." };
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "This reset link has expired. Ask for a new one." };
+
+  const { error } = await supabase.auth.updateUser({ password });
+  if (error) return { error: error.message };
   return {};
 }

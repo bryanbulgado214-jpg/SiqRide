@@ -16,11 +16,19 @@ export default function LoginPage() {
   );
 }
 
+// From /auth/callback when an email link doesn't work
+const LINK_ERRORS: Record<string, string> = {
+  reset_link:
+    "That password reset link has expired or was already used. Ask for a new one, and open it on the same phone or browser.",
+  link: "That link has expired or was already used. Log in, or ask for a new link.",
+};
+
 function LoginForm() {
+  const params = useSearchParams();
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(() => LINK_ERRORS[params.get("error") ?? ""] ?? "");
   // Where to go after logging in, e.g. back to the vehicle a guest wanted to book.
-  const next = safeNext(useSearchParams().get("next"));
+  const next = safeNext(params.get("next"));
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();

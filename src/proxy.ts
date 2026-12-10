@@ -2,8 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { isGuestBrowsable, safeNext } from "@/lib/safe-next";
 
-const PUBLIC_PATHS = ["/", "/login", "/register", "/forgot-password", "/help", "/offline"];
-const PUBLIC_PREFIXES = ["/register/"];
+const PUBLIC_PATHS = ["/", "/login", "/register", "/forgot-password", "/reset-password", "/help", "/offline"];
+const PUBLIC_PREFIXES = ["/register/", "/auth/"];
 
 function isPublic(pathname: string) {
   if (PUBLIC_PATHS.includes(pathname)) return true;

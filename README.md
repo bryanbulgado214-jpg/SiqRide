@@ -94,6 +94,32 @@ UPDATE profiles SET role = 'admin' WHERE email = 'you@example.com';
 
 Log in as the admin to approve the owner's application and listings. Renters pay at pickup: owners accept cash by default and can add GCash or Maya under **Profile → Payment details**. To test the pickup steps (no-show, payment) the booking's pickup date must be today or earlier.
 
+## Put it online (Vercel)
+
+The app needs a server (server actions), so it runs on [Vercel](https://vercel.com) rather than as static files. The free Hobby plan is enough for testing; a business using it for real needs the Pro plan. Phones only offer "Add to Home Screen" on an HTTPS address, so this is also what makes the app installable.
+
+1. **Import the repo.** Sign in to Vercel with GitHub → **Add New → Project** → pick `SiqRide`. Framework, build command and output are detected (Next.js); `vercel.json` runs the server in Singapore, next to the Supabase project.
+2. **Environment variables** (Project → Settings → Environment Variables), for Production and Preview:
+
+   | Name | Value | Notes |
+   |---|---|---|
+   | `NEXT_PUBLIC_SUPABASE_URL` | same as `.env.local` | public |
+   | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | same as `.env.local` | public |
+   | `NEXT_PUBLIC_SITE_URL` | `https://your-app.vercel.app` (Production only) | links in password reset and sign-up emails; leave it out for Preview, which then uses its own address |
+   | `AUTO_VERIFICATION_SECRET` | optional, see step 4 above | mark **Sensitive** |
+   | `ANTHROPIC_API_KEY` | optional, needed with the secret | mark **Sensitive**; `ant auth login` only works on your own machine |
+
+   Never add the `service_role` key or the database password.
+3. **Which branch.** Vercel deploys the production branch (`master`) to your main address, and every other branch to its own preview address. Until the feature branches are merged, open the preview for the branch you want from the project's **Deployments** list.
+4. **Supabase → Authentication → URL Configuration:**
+   - **Site URL:** `https://your-app.vercel.app`
+   - **Redirect URLs:** add `https://your-app.vercel.app/**`, plus `https://*-your-team.vercel.app/**` for preview addresses (your team's slug is in any preview URL). Password reset and confirmation links only go to addresses on this list.
+5. **Auth emails** (password reset, and sign-up confirmation if you turn it on). Supabase's built-in sender only mails the project's own team and a few emails an hour, so tourists won't get them. Use Resend's SMTP: **Authentication → Emails → SMTP Settings**, host `smtp.resend.com`, port `465`, user `resend`, password: a Resend API key, sender: an address on your verified domain (step 5 above).
+6. **Links in alert emails:** set `app_url` to the live address (step 5 above).
+7. **Before real tourists:** the dev project has email confirmation off and mock payments on, for testing. For a real launch, use a separate Supabase project (run `supabase/setup.sql` there, steps 1–2) with email confirmation on and without `allow_mock_payments`, and point the Production variables at it.
+
+After deploying, check: browse and book as a guest, sign up, reset a password (the link must be opened in the same browser that asked for it), and on a phone, the "Add SiqRide to your home screen" card on the home page.
+
 ## Changing the database
 
 Add a new numbered file in `supabase/migrations/`, add tests for it in `supabase/tests/rls.test.mjs`, and run:
